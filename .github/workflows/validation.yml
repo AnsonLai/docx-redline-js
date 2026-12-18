@@ -69,7 +69,9 @@ jobs:
       - name: Convert fixtures with LibreOffice
         run: |
           cd tmp/validation-docx
-          soffice --headless --convert-to pdf --outdir converted *.docx
+          # One soffice call silently stops after about 248 input files (exit code 0, no error), so
+          # convert in batches; otherwise every fixture past that point reports a false failure.
+          printf '%s\0' *.docx | xargs -0 -n 50 soffice --headless --convert-to pdf --outdir converted
           for f in *.docx; do
             pdf="converted/${f%.docx}.pdf"
             if [ ! -s "$pdf" ]; then

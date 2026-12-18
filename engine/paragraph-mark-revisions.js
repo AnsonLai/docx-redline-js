@@ -115,7 +115,10 @@ export function setParagraphPropertiesMarkRevision(pPr, kind, ctx = {}) {
     const rPr = ensureMarkRunProperties(xmlDoc, pPr);
     removeMarkers(rPr);
     const marker = buildMarker(xmlDoc, resolved, metadata);
-    rPr.appendChild(marker);
+    // CT_ParaRPr order: ins, del, moveFrom, moveTo, then the run properties, then rPrChange. The
+    // marker is the only ins/del left, so it goes first; appending it after existing mark formatting
+    // (w:b, w:sz, ...) is schema-invalid.
+    rPr.insertBefore(marker, rPr.firstChild || null);
     return marker;
 }
 
@@ -204,11 +207,7 @@ export function readParagraphMarkRevision(paragraph) {
 export function restoreParagraphMarkInserted(paragraph, metadata) {
     const xmlDoc = paragraph.ownerDocument;
     const pPr = ensureParagraphProperties(xmlDoc, paragraph);
-    const rPr = directWordChild(pPr, 'rPr') || (() => {
-        const created = createWordElement(xmlDoc, 'w:rPr');
-        pPr.appendChild(created);
-        return created;
-    })();
+    const rPr = ensureMarkRunProperties(xmlDoc, pPr);
     if (directWordChild(rPr, 'ins')) return null;
     const marker = createWordElement(xmlDoc, 'w:ins');
     if (metadata.id) marker.setAttribute('w:id', String(metadata.id));

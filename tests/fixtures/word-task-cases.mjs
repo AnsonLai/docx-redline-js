@@ -89,7 +89,7 @@ const CONTENT_CONTROL_DOCUMENT = `<?xml version="1.0" encoding="UTF-8" standalon
 <w:document xmlns:w="${NS_W}">
   <w:body>
     <w:sdt>
-      <w:sdtPr><w:tag w:val="filing-status"/><w:alias w:val="Filing status"/></w:sdtPr>
+      <w:sdtPr><w:alias w:val="Filing status"/><w:tag w:val="filing-status"/></w:sdtPr>
       <w:sdtContent>
         <w:p><w:r><w:t>The application status is pending.</w:t></w:r></w:p>
       </w:sdtContent>
@@ -213,7 +213,7 @@ const NS_W14 = 'http://schemas.microsoft.com/office/word/2010/wordml';
 const typedHeader = (index, marker, heading, separator = 'tab') => `<w:p w14:paraId="4C1A${String(index).padStart(4, '0')}" w14:textId="77777777" w:rsidR="00A1B2C3" w:rsidRDefault="00A1B2C3"><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>${marker}</w:t></w:r>${separator === 'tab' ? '<w:r><w:rPr><w:b/></w:rPr><w:tab/></w:r>' : ''}<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${separator === 'tab' ? '' : ' '}${heading}</w:t></w:r></w:p>`;
 const typedBody = (index, text) => `<w:p w14:paraId="4C1B${String(index).padStart(4, '0')}" w14:textId="77777777" w:rsidR="00A1B2C3" w:rsidRDefault="00A1B2C3"><w:r><w:t>${text}</w:t></w:r></w:p>`;
 const typedHeaderDocument = paragraphs => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="${NS_W}" xmlns:w14="${NS_W14}">
+<w:document xmlns:w="${NS_W}" xmlns:w14="${NS_W14}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="w14">
   <w:body>
     ${paragraphs.join('')}
     <w:sectPr/>

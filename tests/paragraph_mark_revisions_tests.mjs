@@ -97,7 +97,19 @@ const ctx = (allocator = new RevisionIdAllocator(100)) => ({ author: 'Unit Autho
     const names = p => Array.from(p.firstChild.childNodes).map(n => n.localName);
     assert.deepEqual(names(first), ['pStyle', 'rPr', 'pPrChange']);
     assert.deepEqual(names(second), ['rPr', 'sectPr']);
-    assert.deepEqual(Array.from(second.firstChild.firstChild.childNodes).map(n => n.localName), ['b', 'del']);
+    // CT_ParaRPr order: the ins/del marker precedes the mark's run properties (ECMA-376 XSD).
+    assert.deepEqual(Array.from(second.firstChild.firstChild.childNodes).map(n => n.localName), ['del', 'b']);
+}
+
+// A mark that already carries formatting and a rPrChange keeps the marker first and rPrChange last.
+{
+    const doc = parse(`<w:root xmlns:w="${W}"><w:p><w:pPr><w:rPr><w:b/><w:sz w:val="32"/><w:rPrChange w:id="1" w:author="A" w:date="2026-01-01T00:00:00Z"><w:rPr/></w:rPrChange></w:rPr></w:pPr></w:p></w:root>`);
+    const [paragraph] = paragraphsOf(doc);
+    markParagraphInserted(paragraph, ctx());
+    assert.deepEqual(
+        Array.from(paragraph.firstChild.firstChild.childNodes).map(n => n.localName),
+        ['ins', 'b', 'sz', 'rPrChange']
+    );
 }
 
 // String builders share allocation and escaping with the DOM path.
