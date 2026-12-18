@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Validates generated validation fixtures against the ECMA-376 transitional
 # wordprocessingml XSD using xmllint. Used by the nightly validation workflow
-# and runnable locally on any machine with curl, unzip, and xmllint.
+# and runnable locally on any machine with node, curl, unzip, and xmllint.
 #
 # Usage: scripts/validate-fixtures-xsd.sh [fixtures-dir]
 set -euo pipefail
@@ -33,5 +33,12 @@ if [ ! -f "$CACHE_DIR/wml.xsd" ]; then
   rm -f "$CACHE_DIR"/*.xsd.bak "$CACHE_DIR/ecma376-4.zip"
 fi
 
-xmllint --noout --schema "$CACHE_DIR/wml.xsd" "${fixtures[@]}"
+# Drop markup in namespaces each part lists in mc:Ignorable (w14:paraId and the like), as a conforming
+# consumer does, so the transitional schema judges only the markup it defines.
+MCE_DIR="$(mktemp -d)"
+trap 'rm -rf "$MCE_DIR"' EXIT
+node "$(dirname "$0")/apply-markup-compatibility.mjs" "$MCE_DIR" "${fixtures[@]}"
+processed=("$MCE_DIR"/*.document.xml)
+
+xmllint --noout --schema "$CACHE_DIR/wml.xsd" "${processed[@]}"
 echo "XSD validation passed for ${#fixtures[@]} fixture(s)."
