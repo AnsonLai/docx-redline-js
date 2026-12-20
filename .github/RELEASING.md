@@ -1,39 +1,51 @@
-# Releasing @ansonlai/docx-redline-js via GitHub
+# Releasing @ansonlai/docx-redline-js
 
-This repo is configured so **only GitHub Releases** publish to npm.
+Releases are published to npm by hand. GitHub Actions then checks what reached the registry.
 
 ## Workflows
 
 - `.github/workflows/ci.yml`
-  - Runs on PRs and pushes to `main`.
-  - Executes: `npm ci`, `npm run test:isolation`, `npm test`, `npm run build`.
+  - Runs on pull requests and on pushes to `master` (and `main`), on Node 20, 22 and 24.
+  - Executes `npm ci`, `npm run test:isolation`, `npm test` and `npm run build`.
 - `.github/workflows/publish.yml`
-  - Runs only when a GitHub Release is **published**.
-  - Validates release tag matches `package.json` version (`vX.Y.Z`).
-  - Executes full verification and then `npm publish --access public --provenance`.
+  - Runs when a `v*` tag is pushed, when a GitHub Release is published (not a prerelease), or by hand with a tag.
+  - Checks that the tag matches the `package.json` version (`vX.Y.Z`).
+  - By default it does not publish. It waits up to 20 minutes for the version to appear on npm, then verifies it:
+    the version is listed, every `bin` entry (the `docx-redline` CLI) is present, and `latest` points to it (a
+    warning otherwise). If the version never appears, the run fails with instructions.
+  - With trusted publishing enabled (below), a version that is not on npm yet is built, tested and published by the
+    workflow, then verified the same way.
+  - A tag push and the Release made from it start two runs. They are serialized; the second finds the version and
+    only verifies it.
+- `.github/workflows/validation.yml`: nightly and manual schema, LibreOffice and corpus checks. It does not publish.
 
-## One-time setup
+## Release steps (example: 0.11.4)
 
-1. Push this repo to GitHub.
-2. Configure npm auth for CI:
-   - Preferred: npm Trusted Publishing (GitHub OIDC).
-     - npm package settings -> Trusted Publishers -> add this GitHub repo/workflow.
-   - Alternative: create `NPM_TOKEN` secret in GitHub with publish rights.
-3. (Recommended) Protect `main` branch and require CI checks.
+1. Check npm auth: `npm whoami`. If unauthorized: `npm logout`, `npm login --auth-type=web`, `npm whoami`.
+2. Preflight on the release commit: `npm ci`, `npm run test:isolation`, `npm test`, `npm run build`,
+   `npm pack --dry-run`.
+3. Bump the version without a tag: `npm version patch --no-git-tag-version` (or `minor` / `major`).
+4. Commit and tag: `git add package.json package-lock.json`, `git commit -m "release: v0.11.4"`, `git tag v0.11.4`.
+5. Publish: `npm publish --access public`. npm can take a few minutes to list the new version.
+6. Push: `git push`, then `git push --tags`. The Publish workflow starts and waits for the version.
+7. Optionally create the GitHub Release from the tag.
+8. Check: `npm view @ansonlai/docx-redline-js version`, or the Publish run's summary.
 
-## Release protocol (example: 0.1.1)
+If the Publish run fails because the version never appeared, publish it (step 5) and re-run the failed job.
 
-1. Update code.
-2. Bump version and create tag locally:
-   - `npm version patch -m "release: %s"`
-3. Push commit and tag:
-   - `git push`
-   - `git push --tags`
-4. In GitHub, create/publish a Release from tag `v0.1.1`.
-5. GitHub Actions `Publish` workflow runs and publishes to npm.
+## Optional: let the workflow publish (npm trusted publishing)
 
-## Why this prevents random publishes
+1. On npmjs.com, open the package settings, then Trusted Publisher, and add GitHub Actions with repository
+   `AnsonLai/docx-redline-js` and workflow filename `publish.yml` (no environment).
+2. In the GitHub repository settings, add the Actions variable `NPM_TRUSTED_PUBLISHING` with the value `true`.
+3. Release as above but skip step 5: pushing the tag publishes, with provenance.
+
+No `NPM_TOKEN` secret is used. Without step 1, a workflow publish fails with `E404` from the registry, as the
+v0.11.4 tag run did.
+
+## Safeguards
 
 - CI never publishes.
-- Publish workflow is gated to `release.published` events only.
-- Tag/version mismatch fails the publish job.
+- The Publish workflow publishes only when `NPM_TRUSTED_PUBLISHING` is `true`, and only a version that is not on npm.
+- A tag/version mismatch fails the run before anything is installed.
+- The release job restores no dependency cache.

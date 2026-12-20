@@ -1,70 +1,80 @@
 name: Publish
 
+# Releases are published by hand (`npm publish`, see .github/RELEASING.md). On a release tag this workflow waits for
+# that version to reach the registry and checks what was published. When the repository variable
+# NPM_TRUSTED_PUBLISHING is 'true' and npmjs.com lists this workflow as the package's trusted publisher, the workflow
+# publishes a version that is not on npm yet instead of waiting for it.
+
 on:
-  release:
-    types: [published]
   push:
     tags:
       - "v*"
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to check or publish, for example v0.11.4
+        required: true
 
 permissions:
   contents: read
   id-token: write
 
+# A tag push and the GitHub Release made from it start two runs; the second waits and then finds the version published.
+concurrency:
+  group: publish-${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   publish:
-    if: |
-      (github.event_name == 'release' && github.event.release.prerelease == false) ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    if: github.event_name != 'release' || github.event.release.prerelease == false
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
-      RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || github.ref_name }}
+      RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+      STATUS_MODE: ${{ vars.NPM_TRUSTED_PUBLISHING == 'true' && 'check' || 'wait' }}
 
     steps:
-      - name: Checkout release/tag ref
-        uses: actions/checkout@v4
+      - name: Checkout release tag
+        uses: actions/checkout@v7
         with:
           ref: ${{ env.RELEASE_TAG }}
 
+      # No dependency cache in a release job: restored caches are a poisoning risk for published builds.
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-          cache: npm
 
       - name: Validate release tag matches package version
         run: |
           node -e "const fs=require('fs');const pkg=JSON.parse(fs.readFileSync('package.json','utf8'));const expected='v'+pkg.version;if(process.env.RELEASE_TAG!==expected){console.error('Tag/version mismatch: '+process.env.RELEASE_TAG+' != '+expected);process.exit(1);}"
 
-      - name: Check if version already exists on npm
+      - name: Find the version on npm (${{ env.STATUS_MODE }})
         id: npm_version
-        run: |
-          PKG_NAME="$(node -p "require('./package.json').name")"
-          PKG_VERSION="$(node -p "require('./package.json').version")"
-          if npm view "${PKG_NAME}@${PKG_VERSION}" version >/dev/null 2>&1; then
-            echo "already_published=true" >> "$GITHUB_OUTPUT"
-            echo "Detected ${PKG_NAME}@${PKG_VERSION} on npm. Skipping publish."
-          else
-            echo "already_published=false" >> "$GITHUB_OUTPUT"
-          fi
+        run: node .github/scripts/npm-release-status.mjs "$STATUS_MODE" --minutes 20
 
       - name: Install dependencies
-        if: steps.npm_version.outputs.already_published == 'false'
+        if: steps.npm_version.outputs.published == 'false'
         run: npm ci
 
       - name: Isolation checks
-        if: steps.npm_version.outputs.already_published == 'false'
+        if: steps.npm_version.outputs.published == 'false'
         run: npm run test:isolation
 
       - name: Build bundle
-        if: steps.npm_version.outputs.already_published == 'false'
+        if: steps.npm_version.outputs.published == 'false'
         run: npm run build
 
       - name: Test suite
-        if: steps.npm_version.outputs.already_published == 'false'
+        if: steps.npm_version.outputs.published == 'false'
         run: npm test
 
-      - name: Publish to npm
-        if: steps.npm_version.outputs.already_published == 'false'
+      - name: Publish to npm (trusted publishing)
+        if: steps.npm_version.outputs.published == 'false'
         run: npm publish --access public --provenance
+
+      - name: Verify the published package
+        run: node .github/scripts/npm-release-status.mjs verify --minutes 15
