@@ -89,6 +89,7 @@ import {
 } from './numbering-helpers.js';
 import {
     allocateNumberingForReplacement,
+    continueSourceList,
     checkNumberingBinding,
     continueBatchListSequence,
     mergeNumberingParts
@@ -2003,8 +2004,7 @@ function listDiagnosticFields(diagnostics) {
  * Compares the markers of a list edit with the numbering definition the source paragraphs keep.
  * Returns a diagnostic (warning or error severity per policy) or null.
  */
-function diagnoseListFormatNotApplied({ sourceParagraphs, modifiedText, runtimeContext, options }) {
-    const policy = resolveListDiagnosticPolicy(options);
+function diagnoseListFormatNotApplied({ sourceParagraphs, modifiedText, runtimeContext, options, policy = resolveListDiagnosticPolicy(options) }) {
     if (policy === 'off') return null;
     const sourceNumberingXml = runtimeContext?.numberingIdState?.sourceNumberingXml;
     if (!sourceNumberingXml) return null;
@@ -2617,7 +2617,7 @@ export async function applyToParagraphByExactText(documentXml, targetText, modif
         effectiveModifiedText = listScopeEdit.modifiedText;
     }
 
-    let unboundMarkerDiagnostic = null;
+    let listDiagnostic = null;
     if (!bypassSingleParagraphHeuristics && !useTableScope && !useListScope && !hasExplicitRangeScope) {
         const explicitHeaderListConversion = await tryExplicitDecimalHeaderListConversion({
             xmlDoc,
@@ -2680,14 +2680,29 @@ export async function applyToParagraphByExactText(documentXml, targetText, modif
                 targetIsListItem: false
             });
             if (requestedMarker) {
-                unboundMarkerDiagnostic = buildUnboundListMarkerDiagnostic(requestedMarker, {
+                listDiagnostic = buildUnboundListMarkerDiagnostic(requestedMarker, {
                     policy: unboundPolicy,
                     targetText: currentParagraphText,
                     operationIndex: options?._operationIndex
                 });
-                if (unboundPolicy === 'error') return listDiagnosticFailure(documentXml, unboundMarkerDiagnostic);
+                if (unboundPolicy === 'error') return listDiagnosticFailure(documentXml, listDiagnostic);
             }
         }
+    }
+
+    // Fragment generation can allocate a different list when the insertion heuristics decline.
+    // Compare only caller-supplied markers, never the synthetic lines of an expanded list.
+    const sourceParagraphs = useListScope ? listScopeEdit.paragraphs : (explicitRangeParagraphs || [targetParagraph]);
+    const fragmentPolicy = resolveListDiagnosticPolicy(options);
+    const fragmentInput = { sourceParagraphs, modifiedText, runtimeContext, options };
+    // listMarkers: 'literal' suppresses reporting but must still retain the source binding.
+    const fragmentDiagnostic = !isTableMarkdownEdit && !options.plainTextContent && !options.literalTextEdit
+        && modifiedText.includes('\n') && (targetListInfo || hasExplicitRangeScope)
+        ? diagnoseListFormatNotApplied({ ...fragmentInput, policy: fragmentPolicy === 'off' ? 'warn' : fragmentPolicy })
+        : null;
+    if (fragmentDiagnostic) {
+        if (fragmentPolicy === 'error') return listDiagnosticFailure(documentXml, fragmentDiagnostic);
+        if (fragmentPolicy === 'warn') listDiagnostic = fragmentDiagnostic;
     }
 
     const originalTextForApply = useListScope
@@ -2743,7 +2758,8 @@ export async function applyToParagraphByExactText(documentXml, targetText, modif
             hasChanges: false,
             numberingXml: null,
             status: result?.status || 'no-op',
-            error: result?.error
+            error: result?.error,
+            ...listDiagnosticFields(listDiagnostic ? [listDiagnostic] : [])
         };
     }
     if (result.useNativeApi && !result.oxml) {
@@ -2757,11 +2773,16 @@ export async function applyToParagraphByExactText(documentXml, targetText, modif
     const extracted = extractReplacementNodes(result.oxml);
     let replacementNodes = removeListPackagingSentinel(extracted.replacementNodes, result.warnings);
     let numberingXml = extracted.numberingXml;
-    if (numberingXml && runtimeContext?.numberingIdState) {
+    if (numberingXml && fragmentDiagnostic) {
+        const continued = continueSourceList(numberingXml, replacementNodes, sourceParagraphs, runtimeContext.numberingIdState, true);
+        if (!continued) return listDiagnosticFailure(documentXml, diagnoseListFormatNotApplied({ ...fragmentInput, policy: 'error' }));
+        replacementNodes = continued.replacementNodes;
+        numberingXml = null;
+    } else if (numberingXml && runtimeContext?.numberingIdState) {
         const allocated = allocateNumberingForReplacement({
             numberingXml,
             replacementNodes,
-            sourceParagraphs: useListScope ? listScopeEdit.paragraphs : (explicitRangeParagraphs || [targetParagraph]),
+            sourceParagraphs,
             numberingIdState: runtimeContext.numberingIdState,
             allowContinueSource: !useTableScope
         });
@@ -2826,9 +2847,9 @@ export async function applyToParagraphByExactText(documentXml, targetText, modif
         hasChanges: true,
         numberingXml,
         status: 'ok',
-        ...(unboundMarkerDiagnostic ? {
-            diagnostics: [unboundMarkerDiagnostic],
-            warnings: [...(Array.isArray(result.warnings) ? result.warnings : []), diagnosticWarningText(unboundMarkerDiagnostic)]
+        ...(listDiagnostic ? {
+            diagnostics: [listDiagnostic],
+            warnings: [...(Array.isArray(result.warnings) ? result.warnings : []), diagnosticWarningText(listDiagnostic)]
         } : (Array.isArray(result.warnings) && result.warnings.length > 0 ? { warnings: result.warnings } : {}))
     };
 }

@@ -192,4 +192,16 @@ assert.equal(savepointResult.retryPlan.base, 'output');
 assert.deepEqual(savepointResult.retryPlan.committedIndexes, [1, 3]);
 assert.deepEqual(savepointResult.retryPlan.failedIndexes, [2]);
 
+// A target that exists only after an earlier `replace` in the same batch resolves through that replace's compiled text
+// (KNOWN_BUGS section 7). Previously only a `redline` producer was found, and this was TARGET_NOT_FOUND.
+{
+    const created = await applyOperationsToDocumentXml(documentXml(['Payment is due in 30 days.', 'Other terms.']), [
+        { type: 'replace', target: { exactText: 'Payment is due in 30 days.' }, replacements: [{ find: '30', replace: '45' }] },
+        { type: 'redline', target: { exactText: 'Payment is due in 45 days.' }, modified: 'Payment is due in 45 business days.' }
+    ], { author: 'Binder', strictTargets: true });
+    assert.equal(created.status, 'ok', JSON.stringify(created.results?.map(item => item.error?.code)));
+    assert.deepEqual(created.results.map(item => item.status), ['applied', 'applied']);
+    assert.match(created.documentXml, /business/);
+}
+
 console.log('batch source binding tests passed');

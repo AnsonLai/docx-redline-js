@@ -187,10 +187,19 @@ export class ReconciliationPipeline {
                 }
             }
 
+            // Patching can turn inserted marker lines into list paragraphs bound to the numbering service's ids.
+            // Ship those definitions, as list generation does, or the output references numbering that does not exist.
+            const numIdsIn = xml => new Set([...String(xml).matchAll(/<w:numId\b[^>]*\bw:val="(\d+)"/g)].map(match => match[1]));
+            const sourceNumIds = numIdsIn(originalOoxml);
+            const introducesNumbering = [...numIdsIn(resultOoxml)].some(numId => numId !== '0' && !sourceNumIds.has(numId));
+
             return {
                 ooxml: resultOoxml,
                 isValid: warnings.length === 0,
-                warnings
+                warnings,
+                ...(introducesNumbering
+                    ? { includeNumbering: true, numberingXml: this.numberingService.generateNumberingXml() }
+                    : {})
             };
 
         } catch (error) {

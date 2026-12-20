@@ -1,3 +1,4 @@
+import { runSuperdocCase } from './helpers/superdoc-case.mjs';
 import './setup-xml-provider.mjs';
 
 import assert from 'assert/strict';
@@ -239,15 +240,10 @@ async function testMultiLevelRangeDeletionAndAcceptance() {
     assert.deepEqual(rejParagraphs.map(p => getParagraphIlvl(p)), ['0', '1', '2', '2', '1', '0']);
 }
 
-async function testAgendaMultiLevelSubBulletsDozenItems() {
+async function testAgendaMultiLevelSubBulletsDozenItems(docXml) {
     // Scenario 6: Test 47 Agenda document multi-level sub-bullets with > 12 changes
     // Synthetic creation of 6 Level 1 sub-bullets and 12 Level 2 sub-sub-bullets (18 items total)
     // under Item 3 in the Town of Prattsville Board Agenda.
-    const { readFileSync } = await import('fs');
-    const { unzipEntries } = await import('../scripts/lib/zip-reader.mjs');
-    const zip = unzipEntries(readFileSync('tmp/superdoc-corpus/8b0f4f46292113aeb389445b035d62621f28a8075fe26b46d339a5658801d087.docx'));
-    const docXml = zip.get('word/document.xml').toString('utf8');
-
     const modifiedText = [
         '3. Knotweed',
         '  a. Survey and containment',
@@ -342,15 +338,10 @@ async function testAgendaMultiLevelSubBulletsDozenItems() {
     }
 }
 
-async function testAgendaFebMultiLevelSubBulletsDozenItems() {
+async function testAgendaFebMultiLevelSubBulletsDozenItems(docXml) {
     // Scenario 7: Test 37 Agenda 2.10.25 multi-level sub-bullets with > 12 changes
     // Synthetic creation of 6 Level 1 sub-bullets and 12 Level 2 sub-sub-bullets (18 items total)
     // under Item 3 in New Business ("Greene County EMS Contract").
-    const { readFileSync } = await import('fs');
-    const { unzipEntries } = await import('../scripts/lib/zip-reader.mjs');
-    const zip = unzipEntries(readFileSync('tmp/superdoc-corpus/77c33ab2ca57efd0d4afb87f08c45c88f3984256c3fd5fdf3e81f87a24644760.docx'));
-    const docXml = zip.get('word/document.xml').toString('utf8');
-
     const modifiedText = [
         '3. Greene County EMS Contract',
         '  a. Service coverage and dispatch standards',
@@ -437,15 +428,10 @@ async function testAgendaFebMultiLevelSubBulletsDozenItems() {
     }
 }
 
-async function testPpgMeetingMultiLevelSubBulletsDozenItems() {
+async function testPpgMeetingMultiLevelSubBulletsDozenItems(docXml) {
     // Scenario 8: Test 40 PPG Meeting Minutes multi-level sub-bullets with > 12 changes
     // Synthetic creation of 6 Level 1 sub-bullets and 12 Level 2 sub-sub-bullets (18 items total)
     // under Item 3 in Agenda ("Staff changes – Liz").
-    const { readFileSync } = await import('fs');
-    const { unzipEntries } = await import('../scripts/lib/zip-reader.mjs');
-    const zip = unzipEntries(readFileSync('tmp/superdoc-corpus/a3b94b62e9505655d150eae21dc72bb99b37eda901bcb50516b7e9fded5ed33b.docx'));
-    const docXml = zip.get('word/document.xml').toString('utf8');
-
     const modifiedText = [
         '3. Staff changes – Liz',
         '  a. General practitioner clinical staffing',
@@ -538,10 +524,10 @@ await testConcurrentEditsAcrossAllThreeLevels();
 await testLevelFlatteningGuard();
 await testFormattingPreservationAcrossLevels();
 await testMultiLevelRangeDeletionAndAcceptance();
-await testAgendaMultiLevelSubBulletsDozenItems();
-await testAgendaFebMultiLevelSubBulletsDozenItems();
-await testPpgMeetingMultiLevelSubBulletsDozenItems();
+await runSuperdocCase('8b0f4f46292113aeb389445b035d62621f28a8075fe26b46d339a5658801d087', testAgendaMultiLevelSubBulletsDozenItems);
+await runSuperdocCase('77c33ab2ca57efd0d4afb87f08c45c88f3984256c3fd5fdf3e81f87a24644760', testAgendaFebMultiLevelSubBulletsDozenItems);
+await runSuperdocCase('a3b94b62e9505655d150eae21dc72bb99b37eda901bcb50516b7e9fded5ed33b', testPpgMeetingMultiLevelSubBulletsDozenItems);
 
-console.log('PASS: multilevel_bullet_tests.mjs - all 8 multi-level bullet tests passed.');
+console.log('PASS: multilevel_bullet_tests.mjs');
 
 

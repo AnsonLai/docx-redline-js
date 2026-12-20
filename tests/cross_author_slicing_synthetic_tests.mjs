@@ -138,6 +138,29 @@ for (const scenario of [
     assert.equal(elements(ansonInsertion, 'rPrChange').length, 0);
 }
 
+// Splitting a plain run that carries another reviewer's pending formatting gives every kept piece its own
+// rPrChange id (it was duplicated, refused as GENERATED_OOXML_INVALID / DUPLICATE_REVISION_ID), and the new text does
+// not inherit the other reviewer's change.
+{
+    const source = paragraph(
+        `<w:r><w:rPr><w:b/><w:rPrChange w:id="7" w:author="Formatter" w:date="${BARRY_DATE}">`
+        + '<w:rPr/></w:rPrChange></w:rPr><w:t xml:space="preserve">The quick brown fox jumps.</w:t></w:r>'
+    );
+    const result = await apply(source, 'The quick brown fox jumps.', 'The quick red fox jumps.');
+    assert.equal(result.status, 'ok', result.error?.message);
+    const doc = parse(result.oxml);
+    const changeIds = elements(doc, 'rPrChange').map(node => attr(node, 'id'));
+    assert.equal(new Set(changeIds).size, changeIds.length, `duplicate rPrChange ids: ${changeIds.join(',')}`);
+    assert.ok(changeIds.includes('7'), 'the original formatting change keeps its id on one piece');
+    const ansonInsertion = elements(doc, 'ins').find(node => attr(node, 'author') === 'Anson');
+    assert.equal(revisionText(ansonInsertion), 'red');
+    assert.equal(elements(ansonInsertion, 'b').length, 1, 'new text keeps the effective bold');
+    assert.equal(elements(ansonInsertion, 'rPrChange').length, 0, 'new text must not carry the other reviewer\'s change');
+    assert.deepEqual(validateRedlineOoxml(result.oxml).issues.filter(issue => issue.severity === 'error'), []);
+    const rejectAnson = rejectTrackedChangesInOoxml(result.oxml, { author: 'Anson' });
+    assert.equal(ingestWordOoxmlToPlainText(rejectAnson.oxml).trim(), 'The quick brown fox jumps.');
+}
+
 // WP04: a formatted, multi-run deletion becomes one nested w:del in the carrier.
 {
     const source = paragraph(

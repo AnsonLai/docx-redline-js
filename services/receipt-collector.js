@@ -138,9 +138,16 @@ export class ReceiptCollector {
 
     restoreSavepoint(savepoint) {
         if (!savepoint) return;
-        this.receipts = Array.isArray(savepoint.receipts)
+        const restored = Array.isArray(savepoint.receipts)
             ? JSON.parse(JSON.stringify(savepoint.receipts))
             : [];
+        // Batch results retain the objects returned by commitOperation. Restore
+        // that prefix in place so later supersessions also update the results.
+        this.receipts = restored.map((snapshot, index) => {
+            const current = this.receipts[index];
+            if (current?.operationIndex !== snapshot.operationIndex) return snapshot;
+            return Object.assign(current, snapshot);
+        });
         this.activeReceipt = savepoint.activeReceipt
             ? JSON.parse(JSON.stringify(savepoint.activeReceipt))
             : null;

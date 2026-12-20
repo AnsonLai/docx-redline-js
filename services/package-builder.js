@@ -30,9 +30,75 @@ function stripXmlDeclaration(xml) {
     return xml.replace(/<\?xml[^>]*\?>/g, '');
 }
 
-function buildWordDocument(bodyXml, includeRelationshipsNamespace = true) {
+/** Namespaces Word documents commonly use, by their conventional prefix (Transitional). */
+const KNOWN_WORD_NAMESPACES = Object.freeze({
+    wpc: 'http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas',
+    mc: 'http://schemas.openxmlformats.org/markup-compatibility/2006',
+    o: 'urn:schemas-microsoft-com:office:office',
+    m: 'http://schemas.openxmlformats.org/officeDocument/2006/math',
+    v: 'urn:schemas-microsoft-com:vml',
+    wp14: 'http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing',
+    wp: 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing',
+    w10: 'urn:schemas-microsoft-com:office:word',
+    w14: 'http://schemas.microsoft.com/office/word/2010/wordml',
+    w15: 'http://schemas.microsoft.com/office/word/2012/wordml',
+    w16se: 'http://schemas.microsoft.com/office/word/2015/wordml/symex',
+    w16cid: 'http://schemas.microsoft.com/office/word/2016/wordml/cid',
+    w16: 'http://schemas.microsoft.com/office/word/2018/wordml',
+    w16cex: 'http://schemas.microsoft.com/office/word/2018/wordml/cex',
+    w16sdtdh: 'http://schemas.microsoft.com/office/word/2020/wordml/sdtdatahash',
+    w16sdtfl: 'http://schemas.microsoft.com/office/word/2024/wordml/sdtformatlock',
+    w16du: 'http://schemas.microsoft.com/office/word/2023/wordml/word16du',
+    wpg: 'http://schemas.microsoft.com/office/word/2010/wordprocessingGroup',
+    wpi: 'http://schemas.microsoft.com/office/word/2010/wordprocessingInk',
+    wne: 'http://schemas.microsoft.com/office/word/2006/wordml',
+    wps: 'http://schemas.microsoft.com/office/word/2010/wordprocessingShape',
+    a: 'http://schemas.openxmlformats.org/drawingml/2006/main',
+    pic: 'http://schemas.openxmlformats.org/drawingml/2006/picture',
+    a14: 'http://schemas.microsoft.com/office/drawing/2010/main'
+});
+
+const PREFIX_USE_REGEX = /<\/?([A-Za-z_][\w.-]*):|\s([A-Za-z_][\w.-]*):[A-Za-z_][\w.-]*\s*=/g;
+
+/**
+ * Prefixes used by element or attribute names in an XML fragment, other than `w`, `r`, `xml` and `xmlns`.
+ *
+ * @param {string} xml
+ * @returns {Set<string>}
+ */
+function usedNamespacePrefixes(xml) {
+    const prefixes = new Set();
+    for (const match of String(xml || '').matchAll(PREFIX_USE_REGEX)) {
+        const prefix = match[1] || match[2];
+        if (prefix && prefix !== 'w' && prefix !== 'r' && prefix !== 'xml' && prefix !== 'xmlns') prefixes.add(prefix);
+    }
+    return prefixes;
+}
+
+/**
+ * Builds the generated `w:document` root. Content copied from a source document (paragraph and run properties are
+ * serialized without their namespace declarations) can carry prefixes such as `w14` or `mc`. Each one the body uses is
+ * declared, from the caller's source declarations first and Word's conventional prefixes second, and the source's
+ * `mc:Ignorable` list is kept for those prefixes, so the package parses.
+ *
+ * @param {string} bodyXml
+ * @param {boolean} [includeRelationshipsNamespace=true]
+ * @param {{ namespaceDeclarations?: Record<string, string>|null, ignorablePrefixes?: string[]|null }} [sourceNamespaces={}]
+ * @returns {string}
+ */
+function buildWordDocument(bodyXml, includeRelationshipsNamespace = true, sourceNamespaces = {}) {
     const rNs = includeRelationshipsNamespace ? ` xmlns:r="${NS_R}"` : '';
-    return `<w:document xmlns:w="${NS_W}"${rNs}><w:body>${bodyXml}</w:body></w:document>`;
+    const sourceDeclarations = sourceNamespaces?.namespaceDeclarations || {};
+    const declared = new Map();
+    for (const prefix of usedNamespacePrefixes(bodyXml)) {
+        const uri = sourceDeclarations[prefix] || KNOWN_WORD_NAMESPACES[prefix];
+        if (uri) declared.set(prefix, uri);
+    }
+    const ignorable = (sourceNamespaces?.ignorablePrefixes || []).filter(prefix => declared.has(prefix));
+    if (ignorable.length > 0 && !declared.has('mc')) declared.set('mc', sourceDeclarations.mc || KNOWN_WORD_NAMESPACES.mc);
+    const extraNs = Array.from(declared, ([prefix, uri]) => ` xmlns:${prefix}="${uri}"`).join('');
+    const ignorableAttr = ignorable.length > 0 ? ` mc:Ignorable="${ignorable.join(' ')}"` : '';
+    return `<w:document xmlns:w="${NS_W}"${rNs}${extraNs}${ignorableAttr}><w:body>${bodyXml}</w:body></w:document>`;
 }
 
 function buildCommentsPart(commentsXml) {
@@ -89,14 +155,16 @@ export function buildDocumentFragmentPackage(paragraphXml, options = {}) {
     const {
         includeNumbering = false,
         numberingXml = null,
-        appendTrailingParagraph = true
+        appendTrailingParagraph = true,
+        namespaceDeclarations = null,
+        ignorablePrefixes = null
     } = options;
 
     const bodyXml = appendTrailingParagraph
         ? `${paragraphXml}<w:p><w:pPr></w:pPr></w:p>`
         : paragraphXml;
 
-    const documentXml = buildWordDocument(bodyXml, true);
+    const documentXml = buildWordDocument(bodyXml, true, { namespaceDeclarations, ignorablePrefixes });
 
     let relationshipsXml = '';
     let extraPartsXml = '';

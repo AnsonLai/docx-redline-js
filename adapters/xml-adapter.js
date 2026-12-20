@@ -138,7 +138,10 @@ export function parseOoxmlSafe(xmlString, contentType = 'application/xml') {
 
     try {
         const parser = createParser({ onError });
-        const doc = parser.parseFromString(xmlString, contentType);
+        // A leading UTF-8 byte order mark is legal (Word writes it) but parsers given a decoded string
+        // treat it as content before the XML declaration and reject the document.
+        const xmlText = xmlString.charCodeAt(0) === 0xFEFF ? xmlString.slice(1) : xmlString;
+        const doc = parser.parseFromString(xmlText, contentType);
         const parseError = browserParseError(doc);
         if (!doc?.documentElement || parseError) {
             const message = parseError?.textContent || 'Could not parse XML input.';

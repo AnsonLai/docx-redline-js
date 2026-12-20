@@ -468,8 +468,13 @@ export function compileOperationBatch(xmlDoc, operations = [], options = {}) {
         const targetText = consumer.targetDescriptor?.text;
         if (!targetText) continue;
         const producers = sourceOperations.flatMap((candidate, producerIndex) => {
-            if (producerIndex === consumerIndex || typeof candidate?.modified !== 'string') return [];
-            const createdParagraphs = candidate.modified.split(/\r?\n/).map(text => text.trim()).filter(Boolean);
+            if (producerIndex === consumerIndex) return [];
+            // A `replace` has no caller `modified`; its compiled operation carries the full post-edit text.
+            const producedText = typeof compiledOperations[producerIndex]?.modified === 'string'
+                ? compiledOperations[producerIndex].modified
+                : candidate?.modified;
+            if (typeof producedText !== 'string') return [];
+            const createdParagraphs = producedText.split(/\r?\n/).map(text => text.trim()).filter(Boolean);
             return createdParagraphs.includes(targetText.trim()) ? [{ candidate, producerIndex }] : [];
         });
         if (producers.length !== 1) continue;

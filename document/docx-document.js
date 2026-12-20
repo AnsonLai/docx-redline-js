@@ -170,10 +170,29 @@ function packageFailure(sourceBytes, code, message) {
 /**
  * Universal DOCX document representation.
  */
+const STRICT_WORDPROCESSINGML_NS = 'http://purl.oclc.org/ooxml/wordprocessingml/main';
+
+/**
+ * ISO/IEC 29500 Strict documents use different namespaces from the Transitional ones this package reads.
+ * Without this check they open with zero paragraphs and every target misses, with no explanation.
+ */
+function assertTransitionalWordprocessingMl(entries) {
+    const documentXml = text(entries, 'word/document.xml');
+    if (!documentXml) return;
+    const rootStart = documentXml.slice(0, 4096).match(/<(?:[A-Za-z_][\w.-]*:)?document\b[^>]*>/);
+    if (rootStart && rootStart[0].includes(STRICT_WORDPROCESSINGML_NS)) {
+        throw Object.assign(
+            new Error('This document is saved as Strict Open XML (ISO/IEC 29500 Strict), which is not supported. Open it in Word and save it as a regular Word Document (.docx), then retry.'),
+            { code: 'UNSUPPORTED_STRICT_OOXML' }
+        );
+    }
+}
+
 export class DocxDocument {
     constructor(input) {
         this.originalBytes = toUint8Array(input);
         this.entries = unzipDocx(this.originalBytes);
+        assertTransitionalWordprocessingMl(this.entries);
     }
 
     get originalBuffer() {

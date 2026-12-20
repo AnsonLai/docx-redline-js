@@ -15,7 +15,7 @@ import {
     serializeOoxml
 } from './engine/oxml-engine.js';
 import { parseTable as parseMarkdownTable } from './pipeline/pipeline.js';
-import { wrapInDocumentFragment as wrapInDocumentFragmentShared } from './pipeline/serialization.js';
+import { sourceNamespacesFromOoxml, wrapInDocumentFragment as wrapInDocumentFragmentShared } from './pipeline/serialization.js';
 import {
     buildSingleLineListStructuralFallbackPlan,
     executeSingleLineListStructuralFallback
@@ -172,7 +172,8 @@ export async function applyRedlineToOxmlWithListFallback(oxml, originalText, mod
         if (fallbackResult?.hasChanges && fallbackResult?.oxml) {
             const wrappedOxml = wrapInDocumentFragmentShared(fallbackResult.oxml, {
                 includeNumbering: fallbackResult.includeNumbering ?? true,
-                numberingXml: fallbackResult.numberingXml
+                numberingXml: fallbackResult.numberingXml,
+                ...sourceNamespacesFromOoxml(oxml)
             });
             const fallbackWarnings = Array.isArray(fallbackResult?.warnings) ? fallbackResult.warnings : [];
             return withOoxmlSourceType({
@@ -235,7 +236,8 @@ export async function applyRedlineToOxmlWithListFallback(oxml, originalText, mod
 
     const wrappedOxml = wrapInDocumentFragmentShared(fallbackResult.oxml, {
         includeNumbering: fallbackResult.includeNumbering ?? true,
-        numberingXml: fallbackResult.numberingXml
+        numberingXml: fallbackResult.numberingXml,
+        ...sourceNamespacesFromOoxml(oxml)
     });
     const existingWarnings = Array.isArray(baseResult?.warnings) ? baseResult.warnings : [];
     const fallbackWarnings = Array.isArray(fallbackResult?.warnings) ? fallbackResult.warnings : [];

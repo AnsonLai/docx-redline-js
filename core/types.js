@@ -140,6 +140,9 @@ export const NumberSuffix = Object.freeze({
  * @property {boolean} [includeNumbering=false] - Include numbering relationship/part
  * @property {string|null} [numberingXml=null] - Custom numbering part payload
  * @property {boolean} [appendTrailingParagraph=true] - Append trailing blank paragraph
+ * @property {Record<string, string>|null} [namespaceDeclarations=null] - Source document prefix -> namespace URI map,
+ *   used to declare prefixes that copied content uses (Word's conventional prefixes are known without it)
+ * @property {string[]|null} [ignorablePrefixes=null] - Source `mc:Ignorable` prefixes, kept for the declared prefixes
  */
 
 /**

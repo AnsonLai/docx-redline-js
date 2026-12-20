@@ -394,6 +394,32 @@ export function wrapInDocumentFragment(paragraphXml, options = {}) {
     return buildDocumentFragmentPackage(paragraphXml, normalizedOptions);
 }
 
+const MARKUP_COMPATIBILITY_NS = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
+
+/**
+ * Reads the namespace declarations and `mc:Ignorable` list of the source's document root (the `w:document` of a
+ * package or document, otherwise the first element), so `wrapInDocumentFragment` can declare the prefixes that
+ * copied paragraph and run properties still use. String-based, so callers need not parse the source again.
+ *
+ * @param {string} sourceOoxml
+ * @returns {{ namespaceDeclarations: Record<string, string>, ignorablePrefixes: string[] }}
+ */
+export function sourceNamespacesFromOoxml(sourceOoxml) {
+    const text = typeof sourceOoxml === 'string' ? sourceOoxml : '';
+    const rootTag = text.match(/<(?:[A-Za-z_][\w.-]*:)?document\b[^>]*>/)?.[0]
+        || text.match(/<(?![?!])[A-Za-z_][^>]*>/)?.[0]
+        || '';
+    const namespaceDeclarations = {};
+    for (const match of rootTag.matchAll(/\sxmlns:([A-Za-z_][\w.-]*)\s*=\s*("([^"]*)"|'([^']*)')/g)) {
+        namespaceDeclarations[match[1]] = match[3] ?? match[4] ?? '';
+    }
+    const mcPrefix = Object.keys(namespaceDeclarations).find(prefix => namespaceDeclarations[prefix] === MARKUP_COMPATIBILITY_NS);
+    const ignorable = mcPrefix
+        ? (rootTag.match(new RegExp(`\\s${mcPrefix}:Ignorable\\s*=\\s*("([^"]*)"|'([^']*)')`))?.slice(2).find(value => value !== undefined) || '')
+        : '';
+    return { namespaceDeclarations, ignorablePrefixes: ignorable.split(/\s+/).filter(Boolean) };
+}
+
 /**
  * Normalizes wrapper options to object form.
  *
@@ -412,7 +438,9 @@ function normalizeFragmentOptions(options) {
     return {
         includeNumbering: options.includeNumbering ?? false,
         numberingXml: options.numberingXml ?? null,
-        appendTrailingParagraph: options.appendTrailingParagraph ?? true
+        appendTrailingParagraph: options.appendTrailingParagraph ?? true,
+        namespaceDeclarations: options.namespaceDeclarations ?? null,
+        ignorablePrefixes: options.ignorablePrefixes ?? null
     };
 }
 

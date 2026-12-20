@@ -10,7 +10,7 @@ import { ReconciliationPipeline } from '../pipeline/pipeline.js';
 import { ingestOoxml, detectNumberingContext } from '../pipeline/ingestion.js';
 import { executeListGeneration } from '../pipeline/list-generation.js';
 import { analyzeStructuredContent } from '../pipeline/structured-content.js';
-import { wrapInDocumentFragment } from '../pipeline/serialization.js';
+import { sourceNamespacesFromOoxml, wrapInDocumentFragment } from '../pipeline/serialization.js';
 import {
     getElementsByTagNSOrTag,
     getXmlParseError
@@ -133,6 +133,31 @@ function refreshDuplicatedRunFormattingRevisionIds(oxml, allocator) {
     return refreshed ? serializeXml(parsed.doc) : oxml;
 }
 
+/**
+ * Text the editing author inserts during a cross-author slice copies the split run's properties, including another
+ * reviewer's pending `w:rPrChange`. That would attribute a formatting change on new text to the other reviewer, so it
+ * is removed from insertions this operation created (ids absent from the source). The formatting itself stays.
+ */
+function stripForeignRunFormattingFromNewInsertions(oxml, author, sourceInsertionIds) {
+    if (typeof oxml !== 'string' || !oxml.includes('rPrChange')) return oxml;
+    const parsed = parseOoxmlSafe(oxml, 'text/xml');
+    if (!parsed.doc || parsed.error) return oxml;
+    const currentAuthor = String(author || '').trim().toLowerCase();
+    let changed = false;
+    for (const insertion of getElementsByTagNSOrTag(parsed.doc, NS_W, 'ins')) {
+        const id = insertion.getAttribute('w:id') || insertion.getAttributeNS(NS_W, 'id') || '';
+        const insertionAuthor = String(insertion.getAttribute('w:author') || '').trim().toLowerCase();
+        if (sourceInsertionIds.has(id) || insertionAuthor !== currentAuthor) continue;
+        for (const change of getElementsByTagNSOrTag(insertion, NS_W, 'rPrChange')) {
+            const changeAuthor = String(change.getAttribute('w:author') || '').trim().toLowerCase();
+            if (changeAuthor === currentAuthor || !change.parentNode) continue;
+            change.parentNode.removeChild(change);
+            changed = true;
+        }
+    }
+    return changed ? serializeXml(parsed.doc) : oxml;
+}
+
 function restoreInsertedParagraphMark(oxml, metadata) {
     if (!metadata || typeof oxml !== 'string' || !oxml.trim()) return oxml;
     const parsed = parseOoxmlSafe(oxml, 'text/xml');
@@ -164,6 +189,7 @@ export async function applyRedlineToOxml(oxml, originalText, modifiedText, optio
     const inputOoxml = oxml;
     let workingOoxml = oxml;
     originalText = typeof originalText === 'string' ? originalText : String(originalText ?? '');
+    const requestedSourceText = originalText;
     modifiedText = typeof modifiedText === 'string' ? modifiedText : String(modifiedText ?? '');
     const generateRedlines = options.generateRedlines ?? true;
     const author = options.author || getDefaultAuthor();
@@ -173,6 +199,7 @@ export async function applyRedlineToOxml(oxml, originalText, modifiedText, optio
     let normalizedExistingRevisions = false;
     let preservedInsertedParagraphMark = null;
     let keptRunFormattingRevisions = false;
+    let crossAuthorSourceInsertionIds = null;
     let existingRevisionsPolicy = options.existingRevisions || 'merge-same-author';
     const keepNormalizedNoOp = existingRevisionsPolicy === 'accept-all-first-keep-normalized';
     const finalize = result => {
@@ -204,6 +231,9 @@ export async function applyRedlineToOxml(oxml, originalText, modifiedText, optio
             withStatus.status = withStatus.hasChanges ? 'ok' : 'no-op';
         }
         if (keptRunFormattingRevisions && withStatus.hasChanges && withStatus.status !== 'error') {
+            if (crossAuthorSourceInsertionIds) {
+                withStatus.oxml = stripForeignRunFormattingFromNewInsertions(withStatus.oxml, author, crossAuthorSourceInsertionIds);
+            }
             withStatus.oxml = refreshDuplicatedRunFormattingRevisionIds(withStatus.oxml, revisionIdAllocator);
         }
         if (preservedInsertedParagraphMark && withStatus.hasChanges && typeof withStatus.oxml === 'string') {
@@ -373,6 +403,13 @@ export async function applyRedlineToOxml(oxml, originalText, modifiedText, optio
                     });
                 }
                 log('[OxmlEngine] Existing revisions retained for cross-author surgical slicing');
+                // Splitting a run that carries another reviewer's pending formatting copies its w:rPrChange onto
+                // every piece; each copy needs its own id, and the editing author's new text must not inherit it.
+                if (getElementsByTagNSOrTag(xmlDoc, NS_W, 'rPrChange').length > 0) {
+                    keptRunFormattingRevisions = true;
+                    crossAuthorSourceInsertionIds = new Set(getElementsByTagNSOrTag(xmlDoc, NS_W, 'ins')
+                        .map(node => node.getAttribute('w:id') || node.getAttributeNS(NS_W, 'id') || ''));
+                }
             }
         } else if (existingRevisionsPolicy === 'accept-all-first' || existingRevisionsPolicy === 'accept-all-first-keep-normalized') {
             log('[OxmlEngine] Existing revisions detected; accepting all input revisions before redlining');
@@ -456,6 +493,27 @@ export async function applyRedlineToOxml(oxml, originalText, modifiedText, optio
     const { cleanText: cleanModifiedText, formatHints } = options.plainTextContent === true
         ? { cleanText: sanitizedText, formatHints: [] }
         : preprocessMarkdown(sanitizedText);
+
+    // A range can include literal Markdown copied from the visible source.
+    // Compare before same-author baseline normalization, including lines shifted
+    // by insertions. A single paragraph can contain soft breaks.
+    if (inputParagraphs.length > 1 && requestedSourceText.includes('\n') && formatHints.length > 0) {
+        const originalLines = new Set(requestedSourceText.split(/\r?\n/));
+        const cleanLines = cleanModifiedText.split(/\r?\n/);
+        const ambiguous = sanitizedText.split(/\r?\n/).some((line, index) =>
+            line !== cleanLines[index] && originalLines.has(line));
+        if (ambiguous) {
+            return finalize({
+                oxml: inputOoxml,
+                hasChanges: false,
+                status: 'error',
+                error: {
+                    code: 'UNCHANGED_PARAGRAPH_MARKDOWN',
+                    message: 'Markdown would change a line copied from the source range. Target only the paragraphs that need editing.'
+                }
+            });
+        }
+    }
 
     const { existingFormatHints, textSpans, paragraphs } = extractFormattingFromOoxml(xmlDoc);
     const hasLiteralTextChanges = existingRevisionsPolicy === 'slice-cross-author'
@@ -720,7 +778,8 @@ export async function applyRedlineToOxml(oxml, originalText, modifiedText, optio
             log(`[OxmlEngine] Wrapping list OOXML with numbering definitions, includeNumbering=${includeNumbering}`);
             const wrapped = wrapInDocumentFragment(result.ooxml, {
                 includeNumbering,
-                numberingXml: result.numberingXml
+                numberingXml: result.numberingXml,
+                ...sourceNamespacesFromOoxml(inputOoxml)
             });
             log(`[OxmlEngine] ✅ Wrapped OOXML length: ${wrapped.length}`);
             return finalize({

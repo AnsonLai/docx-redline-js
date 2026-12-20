@@ -78,6 +78,13 @@ const ctx = (allocator = new RevisionIdAllocator(100)) => ({ author: 'Unit Autho
     assert.equal(markOf(p, 'ins').length, 1);
 }
 
+// CT_ParaRPr requires revisions before the heading's bold and size properties.
+for (const kind of ['ins', 'del']) {
+    const doc = parse(`<w:pPr xmlns:w="${W}"><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:pPr>`);
+    setParagraphPropertiesMarkRevision(doc.documentElement, kind, ctx());
+    assert.deepEqual(Array.from(doc.documentElement.firstChild.childNodes, node => node.localName), [kind, 'b', 'sz']);
+}
+
 // Detached pPr (list generation parses a pPr string).
 {
     const doc = parse(`<w:root xmlns:w="${W}"><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr></w:root>`);

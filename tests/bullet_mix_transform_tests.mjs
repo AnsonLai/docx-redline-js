@@ -1,5 +1,5 @@
+import { runSuperdocCase } from './helpers/superdoc-case.mjs';
 import assert from 'assert';
-import { readFileSync } from 'fs';
 import {
     applyOperationToDocumentXml,
     applyOperationsToDocumentXml
@@ -13,7 +13,6 @@ import {
     elementsByLocalName,
     parseXml
 } from './helpers/ooxml-assertions.mjs';
-import { unzipEntries } from '../scripts/lib/zip-reader.mjs';
 import './setup-xml-provider.mjs';
 
 
@@ -127,10 +126,7 @@ async function testInlineFormattingInsideBulletItem() {
 // Test 3: Tracked Deletion of Entire Bullet Items
 // Verifies that deleting a bullet marks it with w:del and cleans up on Accept.
 // ----------------------------------------------------------------------------
-async function testTrackedDeletionOfBulletItem() {
-    const zip = unzipEntries(readFileSync('tmp/superdoc-corpus/77c33ab2ca57efd0d4afb87f08c45c88f3984256c3fd5fdf3e81f87a24644760.docx'));
-    const docXml = zip.get('word/document.xml').toString('utf8');
-
+async function testTrackedDeletionOfBulletItem(docXml) {
     const op = {
         type: 'delete',
         target: 'Tax Collector Report'
@@ -153,10 +149,7 @@ async function testTrackedDeletionOfBulletItem() {
 // ----------------------------------------------------------------------------
 // Test 4: Splitting a Compound Bullet Item into Sub-Bullets
 // ----------------------------------------------------------------------------
-async function testBulletSplittingIntoMultipleSubBullets() {
-    const zip = unzipEntries(readFileSync('tmp/superdoc-corpus/77c33ab2ca57efd0d4afb87f08c45c88f3984256c3fd5fdf3e81f87a24644760.docx'));
-    const docXml = zip.get('word/document.xml').toString('utf8');
-
+async function testBulletSplittingIntoMultipleSubBullets(docXml) {
     const op = {
         type: 'list-change',
         target: 'Water District Report',
@@ -213,10 +206,7 @@ async function testBulletSplittingIntoMultipleSubBullets() {
 // ----------------------------------------------------------------------------
 // Test 5: Atomic Compound Batch on Bullet Hierarchy (Text Edit + Comment + Sub-bullets + Deletion)
 // ----------------------------------------------------------------------------
-async function testAtomicMixedBatchOnBulletHierarchy() {
-    const zip = unzipEntries(readFileSync('tmp/superdoc-corpus/77c33ab2ca57efd0d4afb87f08c45c88f3984256c3fd5fdf3e81f87a24644760.docx'));
-    const docXml = zip.get('word/document.xml').toString('utf8');
-
+async function testAtomicMixedBatchOnBulletHierarchy(docXml) {
     const batch = [
         {
             type: 'comment',
@@ -284,10 +274,7 @@ async function testAtomicMixedBatchOnBulletHierarchy() {
 // ----------------------------------------------------------------------------
 // Test 6: Symbol Bullets Mixed with Numbered Clauses (Bylaws)
 // ----------------------------------------------------------------------------
-async function testSymbolBulletsMixedWithNumberedClauses() {
-    const zip = unzipEntries(readFileSync('tmp/superdoc-corpus/d27fe5513ca474bcd6c02136d2e4b8179203f5855c4333af81bc964755c7abe4.docx'));
-    const docXml = zip.get('word/document.xml').toString('utf8');
-
+async function testSymbolBulletsMixedWithNumberedClauses(docXml) {
     const ops = [
         {
             type: 'replace',
@@ -330,9 +317,9 @@ async function testSymbolBulletsMixedWithNumberedClauses() {
 // Execute all tests
 await testInlinePhraseEditInsideExistingBullet();
 await testInlineFormattingInsideBulletItem();
-await testTrackedDeletionOfBulletItem();
-await testBulletSplittingIntoMultipleSubBullets();
-await testAtomicMixedBatchOnBulletHierarchy();
-await testSymbolBulletsMixedWithNumberedClauses();
+await runSuperdocCase('77c33ab2ca57efd0d4afb87f08c45c88f3984256c3fd5fdf3e81f87a24644760', testTrackedDeletionOfBulletItem);
+await runSuperdocCase('77c33ab2ca57efd0d4afb87f08c45c88f3984256c3fd5fdf3e81f87a24644760', testBulletSplittingIntoMultipleSubBullets);
+await runSuperdocCase('77c33ab2ca57efd0d4afb87f08c45c88f3984256c3fd5fdf3e81f87a24644760', testAtomicMixedBatchOnBulletHierarchy);
+await runSuperdocCase('d27fe5513ca474bcd6c02136d2e4b8179203f5855c4333af81bc964755c7abe4', testSymbolBulletsMixedWithNumberedClauses);
 
-console.log('PASS: bullet_mix_transform_tests.mjs - all 6 bullet mix and transform tests passed.');
+console.log('PASS: bullet_mix_transform_tests.mjs');

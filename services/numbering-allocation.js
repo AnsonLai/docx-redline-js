@@ -286,10 +286,11 @@ function currentBindings(node) {
  * Policy: a same-kind list replacement continues the single list the source paragraphs already use. When every
  * new list paragraph's generated level has the same format as that list's level, the new paragraphs bind to the
  * existing `numId` and the generated payload is dropped. Anything else (format change, several source lists,
- * unknown source definitions) allocates. R1: tracked-deleted paragraphs (retained source content) are never
+ * unknown source definitions) normally allocates. An ignored marker mismatch may explicitly keep the source
+ * format, but only when there is one source list with all required levels. Tracked-deleted paragraphs are never
  * rebound.
  */
-function continueSourceList(numberingXml, replacementNodes, sourceParagraphs, numberingIdState) {
+export function continueSourceList(numberingXml, replacementNodes, sourceParagraphs, numberingIdState, preserveSourceFormat = false) {
     const sourceXml = numberingIdState?.sourceNumberingXml;
     if (!numberingXml || !String(sourceXml || '').trim() || !Array.isArray(replacementNodes)) return null;
 
@@ -326,7 +327,8 @@ function continueSourceList(numberingXml, replacementNodes, sourceParagraphs, nu
         }
         const generated = payloadFormats.get(numId).get(ilvl);
         const existing = sourceFormats.get(ilvl);
-        if (!generated || !existing || normalizeListFormat(generated) !== normalizeListFormat(existing)) return null;
+        if (!generated || !existing) return null;
+        if (!preserveSourceFormat && normalizeListFormat(generated) !== normalizeListFormat(existing)) return null;
     }
 
     const clonedNodes = replacementNodes.map(node => (node?.cloneNode ? node.cloneNode(true) : node));

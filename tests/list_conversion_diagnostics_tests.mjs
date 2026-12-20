@@ -183,6 +183,47 @@ for (const [target, modified] of [
     assert.equal(lettered.results[0].diagnostics[0].sourceList.format, 'decimal');
 }
 
+// Retyping a range without a pure insertion takes the fragment path. The complete list,
+// including the continuation after a plain paragraph, must still share its original labels.
+const sourceItems = bytes => openDocx(bytes).inspect({}).paragraphs.map(p => [p.text, p.list]);
+const baseline = sourceItems(fixture);
+for (const [first, last, modified, revised] of [
+    [NUMBERED, 'Number Root B', '- Number Root A\n  - Number Nested Anchor\n- Number Root B', false],
+    [NUMBERED, 'Number Root B', '- Number Root A\n  - Number Nested Anchor\n- Number Root B revised', true],
+    ['Bullet Untouched Tail', 'Bullet Root B', '1. Bullet Untouched Tail\n2. Bullet Root B revised', true]
+]) {
+    const op = { type: 'list-change', target: { exactText: first }, targetEnd: { exactText: last }, modified };
+    for (const options of [{ atomic: true }, { strictListConversion: true }]) {
+        const refused = await apply([op], options);
+        assert.equal(refused.results[0].error.code, 'UNSUPPORTED_LIST_FORMAT_CHANGE');
+        assert.deepEqual(refused.toBuffer(), fixture);
+    }
+    for (const literal of [false, true]) {
+        const result = await apply([literal ? { ...op, listMarkers: 'literal' } : op], { atomic: literal });
+        assert.equal(result.status, 'ok');
+        assert.equal(result.results[0].diagnostics?.[0]?.code, literal ? undefined : 'LIST_FORMAT_NOT_APPLIED');
+        for (const action of ['accept', 'reject']) {
+            const resolved = await openDocx(result.toBuffer()).resolveRevisions(action, { allAuthors: true });
+            const expected = baseline.map(([text, list]) => [
+                action === 'accept' && revised && text === last ? text + ' revised' : text, list
+            ]);
+            assert.deepEqual(sourceItems(resolved.toBuffer()), expected);
+        }
+    }
+}
+
+// A generated fragment cannot safely collapse two independent sequences onto one id.
+{
+    const mixed = await apply([{
+        type: 'list-change',
+        target: { exactText: 'Number Continued Item' },
+        targetEnd: { exactText: 'Number Restart Root' },
+        modified: '- Number Continued Item\nPlain transition before restart.\n- Number Restart Root'
+    }]);
+    assert.equal(mixed.results[0].error.code, 'UNSUPPORTED_LIST_FORMAT_CHANGE');
+    assert.deepEqual(mixed.toBuffer(), fixture);
+}
+
 // Source level lookup honours the numbering part.
 {
     const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';

@@ -194,8 +194,14 @@ function processInsertionOperation(context) {
     const lines = insertOp.text.split('\n');
     const styleSource = chooseInsertionStyle(styleLookup, insertOp.startOffset, insertOp.text);
 
+    // An inserted diff fragment can begin mid-paragraph ("due within 30 days" inserts "30 "). Its first line is only a
+    // list line when nothing visible precedes it in the current paragraph; later lines always begin a new paragraph.
+    const firstLineAtParagraphStart = !hasVisibleContentSinceParagraphStart(patchedModel, state.lastParagraphStartIndex);
+
     for (let index = 0; index < lines.length; index++) {
-        const parsed = parseInsertionLine(lines[index], options.numberingService, state);
+        const parsed = index === 0 && !firstLineAtParagraphStart
+            ? { lineText: lines[index], isListLine: false, numId: null, ilvl: 0 }
+            : parseInsertionLine(lines[index], options.numberingService, state);
         const lineText = parsed.lineText;
 
         if (index > 0) {
@@ -237,6 +243,27 @@ function processInsertionOperation(context) {
     }
 }
 
+const NON_CONTENT_RUN_KINDS = new Set([
+    RunKind.PARAGRAPH_START,
+    RunKind.DELETION,
+    RunKind.BOOKMARK,
+    RunKind.CONTAINER_START,
+    RunKind.CONTAINER_END
+]);
+
+/**
+ * True when the patched model holds visible (non-deleted) content after the current paragraph start.
+ * Deleted text does not count: replacing a paragraph's opening words with "1. ..." still starts the line.
+ */
+function hasVisibleContentSinceParagraphStart(patchedModel, lastParagraphStartIndex) {
+    for (let index = Math.max(0, lastParagraphStartIndex + 1); index < patchedModel.length; index++) {
+        const run = patchedModel[index];
+        if (NON_CONTENT_RUN_KINDS.has(run.kind)) continue;
+        if (run.kind === RunKind.FIELD || (typeof run.text === 'string' && run.text.length > 0)) return true;
+    }
+    return false;
+}
+
 function parseInsertionLine(line, numberingService, state) {
     if (!numberingService) {
         return { lineText: line, isListLine: false, numId: null, ilvl: 0 };
@@ -248,6 +275,11 @@ function parseInsertionLine(line, numberingService, state) {
     }
 
     const marker = markerMatch[2].trim();
+    // Zero space after a marker is accepted for "1.Item" or "(a)Item", but a bare number, letter or bullet glued to
+    // the text ("14th", "2024", "-based") is ordinary text.
+    if (marker === markerMatch[2] && !/[.)]$/.test(marker)) {
+        return { lineText: line, isListLine: false, numId: null, ilvl: 0 };
+    }
     const lineFormat = numberingService.detectNumberingFormat(marker);
     const indentMatch = line.match(/^(\s*)/);
     const indentSize = indentMatch ? indentMatch[1].length : 0;

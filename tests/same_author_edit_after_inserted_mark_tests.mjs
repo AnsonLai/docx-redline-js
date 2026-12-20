@@ -155,4 +155,31 @@ for (const [deleted, kept] of [
     assert.ok(receipts[1].revisionItems.length > 0);
 }
 
+// Restoring the middle operation's savepoint must keep both sets of receipts in sync.
+for (const atomic of [false, true]) {
+    for (const refused of [false, true]) {
+        const result = await applyOperationsToDocumentXml(source, [
+            { type: 'redline', target: 'Old provision.', modified: 'Old clause.' },
+            refused
+                ? { type: 'format', target: 'Before.', textToFormat: 'Absent', properties: { bold: true } }
+                : { type: 'redline', target: 'Before.', modified: 'Before.' },
+            { type: 'redline', target: 'Old clause.', modified: 'Older clause.' }
+        ], 'A', {}, { atomic });
+        assert.equal(result.error?.code, refused ? 'BATCH_OPERATION_FAILED' : undefined);
+        assert.equal(result.results[1].status, refused ? 'error' : 'no_change');
+        const rollback = atomic && refused;
+        for (const index of [0, 2]) {
+            const receipt = result.receipts[index];
+            assert.deepEqual(receipt, result.results[index].receipt);
+            assert.equal(receipt.committed, !rollback);
+            assert.equal(receipt.finalDisposition, rollback ? 'rolled_back' : 'applied');
+        }
+        assert.deepEqual(result.receipts[0].revisionItems, []);
+        assert.ok(result.receipts[2].revisionItems.length > 0);
+        if (rollback) assert.equal(result.documentXml, source);
+        else assert.deepEqual(viewTexts(result.documentXml, 'accepted'), ['Before.', 'Older clause.', 'After.']);
+        assert.deepEqual(viewTexts(result.documentXml, 'rejected'), ['Before.', 'Old provision.', 'After.']);
+    }
+}
+
 console.log('PASS: same-author edit after inserted paragraph mark');

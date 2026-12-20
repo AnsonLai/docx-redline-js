@@ -33,6 +33,7 @@ const RULES = Object.freeze({
     PATCH_ROUNDTRIP_MISMATCH: ['patch-validation', 'request_fixable', 'reinspect_and_narrow'],
     DIFF_TOKEN_LIMIT: ['patch-compilation', 'request_fixable', 'narrow_operation'],
     STRUCTURED_CONTENT_INVALID: ['request', 'request_fixable', 'change_request'],
+    UNCHANGED_PARAGRAPH_MARKDOWN: ['request', 'request_fixable', 'narrow_range'],
     UNSUPPORTED_LIST_CONVERSION: ['list-conversion', 'request_fixable', 'use_list_format_convert_plain'],
     UNSUPPORTED_LIST_FORMAT_CHANGE: ['list-conversion', 'request_fixable', 'use_list_format_change_format'],
     LIST_MARKER_NOT_FOUND: ['list-conversion', 'request_fixable', 'change_request'],
@@ -86,7 +87,8 @@ const RULES = Object.freeze({
     UNSUPPORTED_MOVE_REVISION: ['target-safety', 'manual_document_resolution', 'manual_resolution'],
     SECTION_BREAK_PARAGRAPH: ['target-safety', 'manual_document_resolution', 'manual_resolution'],
     UNSAFE_PARAGRAPH_PLACEMENT: ['target-safety', 'manual_document_resolution', 'manual_resolution'],
-    UNSUPPORTED_REVISION_VIEW_MUTATION: ['target-safety', 'manual_document_resolution', 'manual_resolution']
+    UNSUPPORTED_REVISION_VIEW_MUTATION: ['target-safety', 'manual_document_resolution', 'manual_resolution'],
+    UNSUPPORTED_STRICT_OOXML: ['open', 'manual_document_resolution', 'manual_resolution']
 });
 
 function issueSummary(error) {

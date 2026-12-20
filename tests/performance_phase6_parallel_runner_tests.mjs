@@ -73,6 +73,11 @@ try {
     assert.match(nonzeroSummary.errorOutput, /captured stderr/);
     assert.equal(nonzeroSummary.failed, 1);
 
+    // A passing suite may have skipped optional corpus cases on a clean checkout.
+    const skipped = formatTestRun([{ file: 'optional.mjs', passed: true, stdout: 'noise\nSKIP: missing corpus\r\n' }]);
+    assert.match(skipped.output, /optional\.mjs \.\.\. PASS\n    SKIP: missing corpus/);
+    assert.doesNotMatch(skipped.output, /noise/);
+
     const timeout = await runTestFile('timeout.mjs', { testDir: directory, timeout: 30 });
     assert.equal(timeout.passed, false);
     assert.match(timeout.error.message, /timed out|timeout/i);

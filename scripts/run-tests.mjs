@@ -87,7 +87,10 @@ export async function runTestFiles(files, options = {}) {
 }
 
 export function formatTestRun(results) {
-  const lines = results.map(result => `  ${result.file} ... ${result.passed ? 'PASS' : 'FAIL'}`);
+  const lines = results.flatMap(result => [
+    `  ${result.file} ... ${result.passed ? 'PASS' : 'FAIL'}`,
+    ...(result.stdout?.match(/^SKIP: .+$/gm) || []).map(line => `    ${line}`)
+  ]);
   const failures = results.filter(result => !result.passed);
   const passed = results.length - failures.length;
   lines.push('', `${passed} passed, ${failures.length} failed out of ${results.length} tests`);
