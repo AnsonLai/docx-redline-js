@@ -1,6 +1,37 @@
 # Changelog
 
-## 0.11.2
+## 0.11.4
+
+See [docs/releases/0.11.4.md](docs/releases/0.11.4.md).
+
+### Fixed
+
+- List fragment edits now check retyped markers against the source numbering. Strict mode refuses mismatches.
+  Warning mode preserves the original list when possible and refuses ambiguous bindings.
+- Multi-paragraph edits refuse with `UNCHANGED_PARAGRAPH_MARKDOWN` when inline Markdown would change a copied
+  source line. Narrow the target to the paragraphs that need editing.
+- Restoring a savepoint after a no-op or refusal keeps earlier receipts synchronized with later edits.
+- Paragraph mark revisions now precede formatting in the paragraph mark properties, as required by the transitional schema.
+- A multi-paragraph edit no longer turns a paragraph into a list item when the inserted text begins mid-sentence with a
+  number or letter (`"within 30 days"`, `"option a."`), or begins a paragraph with a number glued to a word
+  (`"14th"`, `"2024-25"`). Those paragraphs carried a `numId` with no numbering definition.
+- When run-aware patching of an existing list adds list lines, the output now carries their numbering definitions,
+  as direct list generation already did.
+- A list fragment rebuilt from paragraphs whose properties use `w14:`, `mc:` or other prefixes now declares them
+  (with the source's `mc:Ignorable`). The output could not be parsed, and the edit silently did nothing.
+- XML parts that start with a UTF-8 byte order mark now parse in the string-level helpers (`applyRedlineToOxml`,
+  `ingestWordOoxmlToPlainText`, `validateDocxPackage`). `openDocx` already handled them.
+- A batch operation whose target is created by an earlier `replace` in the same batch now resolves through it. It was
+  refused with `TARGET_NOT_FOUND`; only a `redline` producer was found.
+- A cross-author edit that splits a run carrying another reviewer's pending formatting now applies. It was refused with
+  `GENERATED_OOXML_INVALID` (`DUPLICATE_REVISION_ID`). Each kept piece gets its own revision id, and the new text keeps
+  the effective formatting without a copy of the other reviewer's formatting change.
+- `openDocx` refuses ISO Strict documents with `UNSUPPORTED_STRICT_OOXML`. They used to open with no paragraphs and no
+  error. Save them in Word as a regular Word Document (.docx).
+
+## 0.11.3
+
+Version 0.11.2 was not published; these changes shipped as 0.11.3.
 
 ### Fixed
 
@@ -23,7 +54,8 @@
   and its revision id are now kept. Splitting such a run no longer writes two `w:id` attributes on the copy.
 - **Two text edits of one paragraph in one batch no longer fail receipt reconciliation.** The second edit merges the
   first one's same-author revisions, which removed the ids the first receipt listed and failed the batch with
-  `RECEIPT_RECONCILIATION_FAILED`. The earlier receipt now drops the replaced ids and carries a warning.
+  `RECEIPT_RECONCILIATION_FAILED`. The earlier receipt now drops the replaced ids and carries a warning. Known limit: this
+  still fails when a no-change or refused operation sits between the two edits (see `docs/plans/KNOWN_BUGS.md`).
 
 ## 0.11.1
 

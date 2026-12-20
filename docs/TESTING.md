@@ -500,6 +500,11 @@ sufficient proof of a table.
 
 ## Synthetic Microsoft Word tests
 
+For staged repeat edits, run `node tests/repeat_edit_matrix_tests.mjs` for the portable checks.
+On Windows with desktop Word, `pwsh -NoProfile -File scripts/word-com-repeat-edits.ps1`
+opens fresh copies of the tracked output for Accept All and Reject All. It checks text, character
+formatting, alignment and remaining revisions.
+
 Run only one Word job at a time. `scripts/word-com-suite.ps1` and
 `scripts/word-com-corpus-suite.ps1` begin by force-killing every windowless
 `WINWORD` process to clear orphans from aborted runs, which also kills the

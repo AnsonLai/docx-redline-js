@@ -853,6 +853,8 @@ When the CLI or runner returns an error code, follow these specific recovery act
 | `PARENT_COMMENT_NOT_FOUND` / `PARENT_ANCHOR_NOT_FOUND` | A reply's parent id is unknown, or the parent has no anchor in the body. | Re-run `inspect`; reply to a comment that is anchored in the body. |
 | `COMMENTED_CONTENT_MERGE` / `COMMENTED_CONTENT_DELETE` | Operation would overwrite, revert, or delete content with comments. | Fails closed to prevent orphaned comment threads. Report the comment author and text to the user; resolve the comment before re-editing. |
 | `INVALID_OPERATION` | Operation object violates schema or has incompatible fields. | Validate the JSON structure against [`document-operations.schema.json`](schemas/document-operations.schema.json) before targeting is attempted. |
+| `UNCHANGED_PARAGRAPH_MARKDOWN` | Inline Markdown would reinterpret a line copied from a multi-paragraph source. | Follow `narrow_range`. Target only the changed paragraphs. For intentional formatting, target the specific text with a formatting operation. |
+| `UNSUPPORTED_STRICT_OOXML` | `openDocx` or the CLI opened a document saved as Strict Open XML (ISO/IEC 29500 Strict), which is not supported. | Do not retry. Ask the user to open it in Word and save it as a regular Word Document (.docx). |
 | `STRUCTURED_CONTENT_INVALID` | Malformed Markdown table or structure in replacement text. | Ensure tables include a separator row (`\| --- \| --- \|`) and consistent column counts; do not downgrade to raw text. |
 
 **Important Rule:** Never repeat the exact same failing command without correcting the reported cause. If an error persists after one correction attempt, stop and report the diagnostic code to the user.

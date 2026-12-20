@@ -527,6 +527,10 @@ Word-verification work. WP-4 and WP-5 should not merge without the COM lane resu
 
 ### Open after this plan
 
+Status 2026-12-20: the release items shipped in 0.9.0 (`UNKNOWN_PARAGRAPH_FORMAT_PROPERTY` is an error since 0.9.0, pre-0.9.0
+plan C1). `detach`/`materializeMarker`, own-insertion convert-plain and Word-authored style-linked fixtures remain
+deferred as aspirational (owner decision 2026-10-11). Open defects live in `docs/plans/KNOWN_BUGS.md`.
+
 - `detach`/`materializeMarker` (above); style-linked and text-box lists stay refused.
 - Release: bump `package.json`, finalize `docs/releases/0.9.0.md`, tell AIWordPlugin about refuse-by-default, atomic
   typed-marker refusal, renamed recovery actions and `list-rebind` refusals.

@@ -1,7 +1,8 @@
-# Known Limitations, Fail-Closed Edge Cases & Planned Architectural Evolutions
+# Known Bugs, Limitations and Maintenance Plans
 
-> **Note on Terminology:**  
-> The items documented in this file are **not unintentional defects or unhandled exceptions**. Rather, they represent intentional, fail-closed architectural boundaries where `@ansonlai/docx-redline-js` deliberately refuses unsafe operations to protect Office Open XML (OOXML) schema validity, prevent Word package corruption, and guarantee Accept All / Reject All lifecycle symmetry.
+This file covers intentional refusals, open defects and fixes. Section 7 lists open revision and numbering issues.
+Section 8 covers Markdown reconciliation. Some operations return success even when the accepted result differs
+from the requested edit.
 
 ---
 
@@ -110,7 +111,7 @@ The origin and destination share matching move names (`w:name`) and correlated t
 
 ## 3. Prospective Evolution: Strict Target Resolution by Default
 
-### Current Two-Tier Architecture (since 0.5.x, unchanged in 0.11.2)
+### Current Two-Tier Architecture (since 0.5.x, unchanged in 0.11.4)
 Targeting paragraphs by plain text (e.g., `"target": "Notices"`) can be ambiguous when multiple paragraphs have identical content (repeated headers, boilerplate, empty lines, or identical table cells).
 
 Currently, resolution behavior differs by API tier:
@@ -170,6 +171,21 @@ Not supported yet:
 - Text boxes, images and drawings inside headers and footers are not inspected or edited; only their paragraph text is.
 - The field guard applies only to header and footer operations. Body edits that touch a field's cached result are not
   refused the same way, so avoid targeting field text (cross-references, dates, page references) in the body.
+  - **Reproduced on 0.11.3 source (2026-11-14), all returned `applied`:** changing a `REF` result ("Section 4.2" to "4.3")
+    wraps the cached result in `w:del` and inserts the new text after the field's `end` mark; editing a `w:fldSimple PAGE`
+    result duplicates the `w:fldSimple`, one copy holding the deletion and one the insertion; deleting a paragraph that
+    holds a field deletes its text and result but leaves the `begin`, `instrText`, `separate` and `end` runs. Editing text
+    around a field is fine. What Word shows after Accept All for these outputs has not been checked.
+  - **Proposed fix (medium):** run the guard per operation in `services/document-operation-applier.js`, next to
+    `verifyNonTextContent`, with a DOM version of `countRevisionsInsideFields` (`services/headers-footers.js`) comparing
+    the savepoint with the result. Skip it when the source has no `w:fldChar` or `w:fldSimple`. Refuse with the existing
+    `FIELD_EDIT_REFUSED`.
+  - **Decide first:** this newly refuses edits of cross-reference, `DATE`, `PAGE`, `SEQ`, `MERGEFIELD` and field-form
+    `HYPERLINK` results, any edit of a table-of-contents entry, and deleting a whole paragraph that contains a field. The
+    last one would regress "delete this clause" unless deletion is made field-aware (wrap the whole field in `w:del`,
+    `instrText` to `delInstrText`), which is a larger change. Real contracts are full of `REF` fields, so ship it with a
+    `warn` mode like `verifyRevisionFidelity`, and consider a capability flag. `w:hyperlink` elements are not fields and
+    are unaffected.
 
 ## 5. Comment Threads
 
@@ -208,7 +224,7 @@ Files saved by versions before 0.8.1 can carry the wrong `commentsExtended.xml` 
 Every tracked operation is checked after generation: Word's Reject All of the output must equal Word's Reject All of the
 source (`services/revision-fidelity-verifier.js`). A violation fails closed with `REVISION_FIDELITY_VIOLATION` (disposition
 `refused`, nothing written). Plans: `completed/2026-09-30-revision-fidelity-invariants.md`,
-`completed/2026-10-11-pre-0.9.0-open-issues.md`. Current behavior and limits (0.11.2):
+`completed/2026-10-11-pre-0.9.0-open-issues.md`. Current behavior and limits (0.11.4):
 
 - The default mode is `enforce` (refuse). `verifyRevisionFidelity: 'warn'` applies and reports instead; `'off'` is for
   diagnosis only and the CLI agent profile rejects it (`--revision-fidelity`, capability `revision-fidelity-v1`).
@@ -238,46 +254,167 @@ source (`services/revision-fidelity-verifier.js`). A violation fails closed with
 | Appending paragraphs after a target tracked the new last paragraph's mark, so Word's Reject All left an empty paragraph at the end of the body (add-in KB-9) | `e51bea6` (0.11.1) | The target's mark is the inserted break; the last new paragraph inherits the original mark. `tests/plain_text_paragraph_insertion_tests.mjs` |
 | List regeneration of a container's last paragraph tracked the container's final mark (add-in KB-14) | `caeba20` (0.11.1) | `keepContainerFinalMarkUntracked`. `tests/container_final_mark_tests.mjs` |
 | `convert-plain` turned `A. …<w:br/>B. …<w:br/>C. …` into one list item (add-in KB-11) | `851b03c` (0.11.1) | Now refused: `LIST_MARKER_UNSUPPORTED`, `reason: 'soft-break-markers'`. `tests/list_format_soft_break_tests.mjs` |
-| A same-author delete or edit of a paragraph whose mark is that author's pending insertion (the original paragraph after "insert paragraphs after it") was refused with `REVISION_FIDELITY_VIOLATION` / `REJECT_PARAGRAPH_TEXT` (add-in KB-21) | 0.11.2 | The merge baseline keeps the paragraph's own text (`contentBaselineWithoutInsertedMark`, `engine/oxml-engine.js`). A deleted mark keeps its insertion (`w:ins` then `w:del`); the Reject/Accept projection removes it in both views. `tests/same_author_edit_after_inserted_mark_tests.mjs` |
-| Deleting one of the author's own pending inserted paragraphs left an empty paragraph after Accept All | 0.11.2 | The emptied paragraph is removed; when it held the original paragraph's untracked mark, the previous inserted paragraph takes that mark (`removeEmptiedOwnInsertedParagraph`, `services/document-operation-mutations.js`). Same test file. |
-| A text edit silently dropped pending same-author formatting (a bold `w:rPrChange`, an alignment `w:pPrChange`) from Accept All, alone or beside other pending revisions (add-in KB-19) | 0.11.2 | The same-author merge rejects text history only; `w:rPrChange` and `w:pPrChange` stay pending. Split runs get fresh revision ids. `tests/pending_same_author_run_formatting_tests.mjs` |
-| Formatting a run whose formatting was already pending replaced the snapshot, so Reject All kept the first change; overlapping `format` operations in one batch failed with `RECEIPT_RECONCILIATION_FAILED` (add-in KB-18) | 0.11.2 | `snapshotAndAttachRPrChange` keeps a pending same-author snapshot and its id. `refreshRunPropertyChangeIds` no longer writes a second `w:id` attribute on a split run. Same test file. |
-| Two text edits of one paragraph in one batch failed with `RECEIPT_RECONCILIATION_FAILED` | 0.11.2 | The second edit merges the first one's revisions; the first receipt stops listing the replaced ids and carries a warning (`supersedeReplacedRevisions`, `services/document-operation-applier.js`). |
+| A same-author delete or edit of a paragraph whose mark is that author's pending insertion (the original paragraph after "insert paragraphs after it") was refused with `REVISION_FIDELITY_VIOLATION` / `REJECT_PARAGRAPH_TEXT` (add-in KB-21) | 0.11.3 | The merge baseline keeps the paragraph's own text (`contentBaselineWithoutInsertedMark`, `engine/oxml-engine.js`). A deleted mark keeps its insertion (`w:ins` then `w:del`); the Reject/Accept projection removes it in both views. `tests/same_author_edit_after_inserted_mark_tests.mjs` |
+| Deleting one of the author's own pending inserted paragraphs left an empty paragraph after Accept All | 0.11.3 | The emptied paragraph is removed; when it held the original paragraph's untracked mark, the previous inserted paragraph takes that mark (`removeEmptiedOwnInsertedParagraph`, `services/document-operation-mutations.js`). Same test file. |
+| A text edit silently dropped pending same-author formatting (a bold `w:rPrChange`, an alignment `w:pPrChange`) from Accept All, alone or beside other pending revisions (add-in KB-19) | 0.11.3 | The same-author merge rejects text history only; `w:rPrChange` and `w:pPrChange` stay pending. Split runs get fresh revision ids. `tests/pending_same_author_run_formatting_tests.mjs` |
+| Formatting a run whose formatting was already pending replaced the snapshot, so Reject All kept the first change; overlapping `format` operations in one batch failed with `RECEIPT_RECONCILIATION_FAILED` (add-in KB-18) | 0.11.3 | `snapshotAndAttachRPrChange` keeps a pending same-author snapshot and its id. `refreshRunPropertyChangeIds` no longer writes a second `w:id` attribute on a split run. Same test file. |
+| Two text edits of one paragraph in one batch failed with `RECEIPT_RECONCILIATION_FAILED` | 0.11.3 | The second edit merges the first one's revisions; the first receipt stops listing the replaced ids and carries a warning (`supersedeReplacedRevisions`, `services/document-operation-applier.js`). |
 
-The 0.11.2 rows were checked in Word 16 desktop on 2026-11-11 and 2026-11-14 (Accept All and Reject All text, paragraph
+The 0.11.3 rows were checked in Word 16 desktop on 2026-11-11 and 2026-11-14 (Accept All and Reject All text, paragraph
 count, bold and italic; no repair prompt) with one-off scripts. They are not cases in the `test:word` lane.
+
+### Fixed in 0.11.4
+
+- **List fragments could silently change decimal items to bullets.** In 0.11.3, targeting First through Second
+  in a decimal list with the two lines `- First\n- Second` allocated a new bullet definition even in atomic mode.
+  Accept All split the numbering and Reject All restored it. Fragment edits now check the source definition.
+  A warning keeps the source format and strict mode refuses the change. Use `list-format` with
+  `mode: 'change-format'` for intentional conversions. See [list tests](../../tests/list_conversion_diagnostics_tests.mjs).
+- **A no-op or refusal between edits left stale revision ids in earlier receipts.** Restoring a savepoint now
+  updates committed receipt objects in place so a later edit removes superseded ids from both the batch and
+  operation results. The [batch tests](../../tests/same_author_edit_after_inserted_mark_tests.mjs) check
+  progressive execution and atomic rollback.
+- **A target created by an earlier `replace` in the same batch was `TARGET_NOT_FOUND`.** The created-content rescue
+  (`compileOperationBatch`, `services/operation-batch-compiler.js`) read only a caller-supplied `modified`, which a
+  `replace` does not have. It now reads the compiled operation's text. A `replace` still cannot consume a capture by
+  contract (`INVALID_OPERATION`); send that edit as a separate call. Test: `tests/batch_source_binding_tests.mjs`.
+- **A cross-author edit that split a run with another reviewer's pending formatting failed with
+  `GENERATED_OOXML_INVALID` (`DUPLICATE_REVISION_ID`).** Every piece of the split run kept the reviewer's
+  `w:rPrChange` id, and the editing author's new text carried a copy of that change attributed to the reviewer. The
+  slice branch of `applyRedlineToOxml` now gives each kept piece its own id and removes the reviewer's `w:rPrChange`
+  from text the operation inserts (the effective formatting stays). Test: `tests/cross_author_slicing_synthetic_tests.mjs`.
+- Benchmark fixes (false list items, missing list numbering, namespace loss, BOM, Strict refusal): see section 11.
 
 ### Still open
 
-- **Targets that exist only after an earlier operation of the same batch resolve differently by operation type.** A
-  `redline` whose `exactText` is the text an earlier operation produced resolves against the live document and applies. A
-  `replace` or `format` with the same target is refused with `TARGET_NOT_FOUND`, because its target binds to the batch
-  start. Both are safe; callers should target the batch-start text, or send dependent edits as separate calls.
-- **A superseded receipt lists no revisions.** When a later operation of a batch re-edits a paragraph, the earlier
-  operation's receipt keeps `finalDisposition: 'applied'` with the replaced ids removed from `revisionItems` and a
-  warning. Consumers that map receipts to revisions one-to-one should read the later receipt.
+- **A superseded receipt does not say what replaced it.** When a later operation of a batch re-edits a paragraph, the
+  earlier receipt keeps `finalDisposition: 'applied'`, loses the replaced ids from `revisionItems` and gets a warning.
+  - **Proposed fix (small):** keep `revisionItems` as "ids live in the output" and add two optional fields to the earlier
+    receipt: `supersededRevisionItems: [{ id, kind, partName }]` and `supersededBy: number[]` (later `operationIndex`
+    values). Additive in `index.d.ts` and `services/standalone-operation-runner.d.ts` (`MutationReceipt`); the id
+    renumbering in `document/docx-document.js` must map the new list too. `reconcileReceiptsAgainstOutput`, the CLI's
+    `compactReceipt`, `services/error-recovery.js` and the example wrapper read only `revisionItems`, `committed` and
+    `operationIndex`, so they need no change. A new `finalDisposition: 'superseded'` would be a breaking change; moving
+    the ids to the later receipt would be wrong, because they are not in the output.
+- **Another author's pending formatting blocks a text edit under `merge-same-author`.** A `w:rPrChange` or `w:pPrChange` by
+  reviewer B in the target paragraph refuses author A's text edit with `EXISTING_REVISIONS`, although the two do not
+  overlap. Today's way through is `existingRevisions: 'auto'` or `'slice-cross-author'`.
+  - **Proposed fix (small to medium), a policy decision:** let a paragraph whose only foreign revisions are `w:rPrChange`
+    and `w:pPrChange` through the default policy, leaving them untouched. Two gates raise the refusal, and both need the
+    same exclusion: `services/document-operation-mutations.js` (before the engine runs) and the existing-revisions branch
+    of `applyRedlineToOxml`; mirror it in `services/operation-preflight.js`. The cross-author run-split fix this depended on is done. Keep the predicate
+    to run and paragraph formatting: `tests/merge_same_author_tests.mjs` pins a foreign `w:tcPrChange` as
+    `EXISTING_REVISIONS`. An agent tried this on a copy of the repo: replace elsewhere, inside the run, the whole run, a
+    delete, a redline and a foreign `w:pPrChange` all applied, with Reject All restoring the source and B's change
+    untouched. Not applied here. `tests/pending_same_author_run_formatting_tests.mjs` ("Another author is still refused")
+    would flip to success.
 - **Deleting an own inserted paragraph keeps an empty paragraph when paragraph properties differ.** The emptied paragraph
-  is removed only when it carries the inserted mark, or when the previous inserted paragraph has identical paragraph
-  properties. Otherwise the empty paragraph stays (Accept All shows it; Reject All is correct).
-- **Another author's pending formatting blocks a text edit under `merge-same-author`.** A `w:rPrChange` by reviewer B in
-  the target paragraph refuses author A's text edit with `EXISTING_REVISIONS`, although the two do not overlap. Use
-  `existingRevisions: 'auto'` or `'slice-cross-author'`.
-- **Pending table property changes are still merged to baseline.** A same-author text edit keeps `w:rPrChange` and
-  `w:pPrChange`, but rejects that author's `w:tblPrChange`, `w:trPrChange` and `w:tcPrChange` in the edited scope, as
-  before 0.11.2. No operation of this package writes these; they can come from Word.
+  is removed when it carries the inserted mark, or when the previous inserted paragraph has identical paragraph
+  properties (`removeEmptiedOwnInsertedParagraph`, `services/document-operation-mutations.js`). Otherwise the empty
+  paragraph stays: Accept All shows it, Reject All is correct.
+  - **When it happens:** the append route gives every new paragraph the target's properties, so they normally match. They
+    differ when the target carried a pending `w:pPrChange` (the history moves to the last new paragraph only), and
+    probably when it carried a `w:sectPr`. Reproduced on 0.11.3 source: a centred target with an own pending
+    `w:pPrChange`, append two paragraphs, delete the last one.
+  - **Proposed fix (small to medium):** on a mismatch, do what `keepContainerFinalMarkUntracked` does: attach a
+    `w:pPrChange` to the previous paragraph whose snapshot is the emptied paragraph's rejected properties (its own
+    `w:pPrChange` snapshot, or its properties when it has none, without `w:rPr` and `w:sectPr`), clear the previous
+    paragraph's inserted mark, move any `w:sectPr` across, and remove the emptied paragraph. Keep today's behaviour when
+    the previous paragraph already has its own `w:pPrChange`. Accept All then shows no empty paragraph and the previous
+    paragraph keeps its own properties; Reject All restores the target's original properties. An agent hand-built that
+    output and the library's Accept and Reject gave the expected result; the fix itself is not written.
+- **Pending table property changes are merged to baseline by a same-author table edit.** A paragraph edit inside a cell
+  never sees them (its scope is the paragraph). A Markdown-table `redline`, which passes the whole `w:tbl` to the engine,
+  rejects that author's pending `w:tblPrChange`, `w:trPrChange` and `w:tcPrChange`, so Accept All loses the pending
+  alignment, row or shading change. Reproduced on 0.11.3 source. No operation of this package writes these revisions;
+  they come from Word.
+  - **Proposed fix (small):** in `rejectTrackedChangesInOoxml` (`services/revision-comment-management.js`), make
+    `_keepFormattingChanges` keep the three table kinds too, and accept them in the engine's check after the merge
+    (`containsOnlyFormattingRevisions`, `core/word-xml.js`). Use a separate predicate for any cross-author gate (see
+    the policy item above). Tried on a copy of the repo: the changes stayed pending and Reject All restored the source. Untested: a table
+    rebuilt with rows or columns added or removed, where a kept `w:tcPrChange` could land on the wrong cell.
+  - **Related:** with `existingRevisions: 'auto'`, a table edit over another author's table-level changes resolves the
+    policy from the target paragraph only, so the engine refuses with `EXISTING_REVISIONS` and does not slice.
 - Generated numbering ids can still collide across separate calls whose runtime context is not given the document's numbering
   (`completed/2026-10-01-consumer-reported-library-issues.md`, WP-3 residual). Since `4718c36` this is detected, not silent: merging the
   parts through `mergeNumberingParts` / `ensureNumberingArtifactsInZip` (the single merge, used by `openDocx`) throws
   `NUMBERING_ID_CONFLICT` when an incoming id exists with different content. Bare callers must pass `numberingXml` (or a shared
-  `numberingIdState`) to every call; no automatic remap of already-written paragraphs is attempted (deferred (aspirational, owner decision 2026-10-11)).
+  `numberingIdState`) to every call; no automatic remap of already-written paragraphs is attempted (deferred as aspirational, owner decision 2026-10-11).
+  - **Reproduced on 0.11.3 source (2026-11-14):** a bare `document.xml` whose paragraph already uses `numId` 1, with `{}` as
+    runtime context, gets a generated list on `numId` 1, 2 and 3. Two chained bare calls both emit `<w:num>` 1 to 3 with
+    different content.
+  - **Proposed fix (small):** when no numbering part is supplied, derive the id floor from the document. In
+    `services/batch-operation-orchestrator.js` (where `numberingIdState` is seeded), scan `w:numId/@w:val` in the document,
+    including `w:pPrChange` snapshots, and pass `minId: max + 1` to `createDynamicNumberingIdState`. Pass it as `minId`, not
+    as used ids: `checkNumberingBinding` treats used ids as valid bindings, which would weaken
+    `PARAGRAPH_NUMBERING_NOT_FOUND`. This also covers chained calls that feed the output forward. Abstract ids have no
+    source to read, so the same floor is a heuristic. Test: extend `tests/generated_bullet_numbering_collision_tests.mjs`.
+    Callers that expect a generated `numId` of 1 in a document that already has lists would see a different id.
 
 ## 8. Consumer-Reported Markdown Reconciliation Hazards
 
 The literal-underscore hazard reported here was fixed in 0.10.0 (see the fixed table in section 7).
 
-### Passing a whole document as a redline scope can change untouched paragraphs
+### Copied Markdown in a multi-paragraph range
 
-- **Where:** [`applyRedlineToOxml`](../../index.js) reconciles a paragraph or selected range. The [output shape guidance](../../README.md#output-shape-matrix) directs complete-document edits to `applyOperationToDocumentXml` or `applyOperationsToDocumentXml`.
-- **Evidence (0.9.0 source):** Passing the entire `<w:document>` with two paragraphs (`**literal**` and `Old tail`) as the scope, while changing only `Old tail` to `New tail`, returns `status: 'ok'`. The first paragraph is split into an empty paragraph and a bold `literal` paragraph, so unchanged literal Markdown is reinterpreted and the paragraph structure changes.
-- **Status and mitigation:** This is an unsafe whole-body call shape, not the intended targeted operation path. According to the supplied report, the add-in's integration tests now use `applyOperationsToDocumentXml` with targeted operations and production does not use this shape as of 2026-10-12.
-- **Exit condition:** Keep complete-document consumers on the targeted document-operation API. Consider a guard or explicit scope declaration so a whole-body call cannot silently return `ok` after reinterpreting unrelated content.
+In 0.11.3, passing `**literal**\nOld tail` as the original text and changing only the tail could turn the first
+paragraph into bold text and drop its literal asterisks. This affected both the fragment API and targeted document
+operations spanning several paragraphs.
+
+Since 0.11.4 the edit is refused with `UNCHANGED_PARAGRAPH_MARKDOWN` when inline preprocessing changes a line also
+present in the original multi-paragraph range. It compares whole lines, including copied lines shifted by insertions.
+An intentional repetition of the same Markdown can also trigger the guard. Narrow the edit to the changed paragraphs
+or apply formatting separately. A single target inside a larger document remains supported.
+See [range safety tests](../../tests/range_markdown_safety_tests.mjs).
+
+## 9. Repeat-edit coverage and suggested test work
+
+[The portable matrix](../../tests/repeat_edit_matrix_tests.mjs) covers 168 cases, including body and final
+paragraphs, same and different authors, revision policies, overlapping formatting, appends, edits and deletions.
+[The desktop Word check](../../scripts/word-com-repeat-edits.ps1) runs 12 staged cases. Word 16 passed both
+Accept All and Reject All on 2026-12-12, including text, bold, italic, alignment and zero remaining revisions.
+See [Testing](../TESTING.md) for commands.
+
+Further coverage could combine comment anchors, list formatting and mixed pending revisions in the same paragraph.
+
+### Body field cases
+
+Before deciding on the body field guard (section 4), pin today's behaviour and learn what Word does with it:
+
+- Library suite: the three reproduced shapes (edit a `REF` result, edit a `w:fldSimple PAGE` result, delete a paragraph
+  that holds a field) plus an edit next to a field, asserting the current output shape, so a later guard changes the
+  assertions on purpose.
+- Word lane: the same four as fixtures, recording the text after Accept All and Reject All and after updating fields
+  (`Fields.Update`). That shows whether today's output leaves a stray literal or a broken field, which is the evidence
+  the guard decision needs.
+
+## 10. GitHub workflow maintenance
+
+The November 2026 nightly Validation runs failed on missing corpus files, transitional schema errors and incomplete PDF
+conversion. Fixed by PR #10 (merged 2026-12-18); nightly Validation and CI have passed since.
+
+- CI fetches the four pinned SuperDoc corpus documents that `bullet_mix_transform_tests` and
+  `multilevel_bullet_tests` read.
+- Schema validation first applies Markup Compatibility processing (`scripts/apply-markup-compatibility.mjs`): markup in
+  namespaces a part lists in `mc:Ignorable` is dropped, as a conforming consumer does. Undeclared extension markup still
+  fails. The paragraph mark revision now precedes the mark's formatting, and the content control fixture uses schema order.
+- LibreOffice converts in batches of 50; one call silently stops after about 248 files.
+- A parallel local version of the same fix (batches of 32, `scripts/prepare-transitional-xsd.mjs`) was dropped in
+  favour of PR #10 on 2026-12-20; only its extra `setParagraphPropertiesMarkRevision` ordering test was kept. Its
+  per-file "missing PDF" reporting could still be ported; it is cosmetic.
+
+## 11. Benchmark triage, neurotic_docx_bench 2026-12
+
+Full write-up: [BENCHMARK_2026-12_TRIAGE.md](BENCHMARK_2026-12_TRIAGE.md). Most of the 105 remaining failures come from the
+bench's adapter (whole-body plain-text compare of unrelated documents, then absolute package validation) or from input
+packages that were already invalid. `openDocx` handles those inputs.
+
+Fixed in 0.11.4 (17 of the 105): false list items from marker-like inserted text, missing numbering
+definitions from run-aware list patching, undeclared namespace prefixes in rebuilt list fragments, UTF-8 BOM handling
+in the string helpers, and a named
+`UNSUPPORTED_STRICT_OOXML` refusal for ISO Strict documents (Strict support itself is not planned).
+
+Still open (a decision, not a defect):
+
+- **At a line start, a bare number followed by a space (`"2024 was …"`) is a list marker** under the loose list rules.
+  This is existing behaviour and was left alone. Changing it affects every plain-text list path.

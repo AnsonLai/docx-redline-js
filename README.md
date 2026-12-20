@@ -23,10 +23,16 @@ Converts AI-generated or programmatic text/markdown edits into valid Office Open
 
 ## What's New in 0.11.x, 0.10.0, 0.9.0 and 0.8.x
 
-0.11.2 is a fix release for repeated edits by one author in one review session. A paragraph can be deleted or edited
+0.11.4 is a fix release for list edits, batches and input files. Retyped list markers no longer change a decimal
+list to bullets, mid-sentence text such as "within 30 days" no longer becomes a list item, and rebuilt list fragments
+declare the namespace prefixes they use. A batch can target text created by an earlier `replace`, and cross-author
+edits through another reviewer's pending formatting apply. Files with a byte order mark parse, and Strict Open XML is
+refused with `UNSUPPORTED_STRICT_OOXML`. See the [0.11.4 release notes](./docs/releases/0.11.4.md).
+
+0.11.3 is a fix release for repeated edits by one author in one review session. A paragraph can be deleted or edited
 after paragraphs were appended to it, deleting your own pending inserted paragraph removes it, text edits keep pending
 bold and paragraph formatting, and repeated or overlapping `format` operations keep the original snapshot for Reject
-All. See the [0.11.2 release notes](./docs/releases/0.11.2.md).
+All. See the [0.11.3 release notes](./docs/releases/0.11.3.md).
 
 0.11.1 is a fix release. Tracked edits keep every footnote and endnote reference (GitHub #6, #7, #8), and a new
 revision fidelity invariant, `ACCEPT_NON_TEXT_CONTENT`, refuses any edit whose Accept All would lose one (or a
@@ -493,6 +499,11 @@ are imported at the correct scope.
 Text edits never create or restyle list structure. Typed markers such as `1.` or `A.` stay literal text, and a
 `list-change` that retypes markers keeps the old numbering (it warns `LIST_FORMAT_NOT_APPLIED`, or fails
 `UNSUPPORTED_LIST_FORMAT_CHANGE` under the strict policy, with a `list-format` request in `recovery.suggestedOperation`).
+This check needs the source numbering and at least one retained item whose text can be matched. The DOCX facade
+supplies numbering automatically. Bare XML callers should pass `{ numberingXml }` as the fourth argument to
+`applyOperationsToDocumentXml`. If a mismatched fragment cannot reuse one source list and its levels, the edit
+is refused even in warning mode.
+
 Structure changes use the `list-format` operation. Every mode records each paragraph's previous `w:numPr` in a tracked
 `w:pPrChange`, so Reject All restores the original labels exactly and Accept All shows the new ones. The shared numbering
 definitions in `numbering.xml` are never edited in place: new definitions come from one allocator and are merged by one numbering
