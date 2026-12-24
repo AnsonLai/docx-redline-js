@@ -244,6 +244,11 @@ and commit as one transaction. It defaults to strict targets and returns the
 untouched input with `written: false` on atomic failure. It is isolated from
 the root/browser dependency graph.
 
+`openDocx` throws when a package cannot be opened: `INVALID_DOCX_PACKAGE` for bytes that are not a readable ZIP archive,
+`UNSUPPORTED_STRICT_OOXML` for Strict Open XML. The error carries the same `code`, `stage`, `category` and `recovery`
+as errors in operation results. See
+[openDocx in the knowledge base](docs/AGENT_KNOWLEDGE_BASE.md#universal-complete-docx-operations-opendocx).
+
 Install `@xmldom/xmldom` alongside the package when using the Node facade or
 CLI; it remains an optional peer so browser consumers do not install a DOM shim.
 

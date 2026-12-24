@@ -217,6 +217,16 @@ Files saved by versions before 0.8.1 can carry the wrong `commentsExtended.xml` 
 - `docx-redline validate` reports the wrong type as an error and does not repair it.
 - Files that were already sent on to others are unaffected until someone re-saves them with this package or with Word.
 
+### Damaged packages
+
+- `openDocx` refuses bytes that are not a readable ZIP archive with `INVALID_DOCX_PACKAGE` (after 0.11.4; before that the
+  error had no code).
+- **Still open: entry checksums are not verified.** `unzipDocx` (`document/zip-archive.js`) does not compare an entry's
+  CRC-32 with the central directory. Damage that leaves the ZIP structure and the compressed stream readable opens
+  without an error. Overwriting 340 bytes near the start of a fixture reproduced this on 2026-12-24. A check would also
+  refuse files whose stored checksum is wrong but whose content is intact, so decide that policy first.
+- A readable ZIP without `word/document.xml` opens; `inspect()` then returns `MISSING_PART`. This is intended.
+
 ## 7. Revision Fidelity Verification and Resolved Gap Bugs
 
 ### Post-apply verifier
