@@ -7,6 +7,7 @@
  */
 
 import { deflateSync, inflateSync } from 'fflate';
+import { createErrorWithRecovery } from '../services/error-recovery.js';
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8');
@@ -79,16 +80,21 @@ function concatUint8Arrays(chunks) {
     return result;
 }
 
+function invalidPackage(message, cause) {
+    return createErrorWithRecovery('INVALID_DOCX_PACKAGE', message, { cause });
+}
+
 /**
  * Unzips a DOCX ZIP archive into a map of entry names to uncompressed byte arrays.
  *
  * @param {Uint8Array|ArrayBuffer|ArrayBufferView} input - ZIP archive bytes
  * @returns {Map<string, Uint8Array>} Map of entry paths to uncompressed Uint8Array payloads
+ * @throws {Error} `code: 'INVALID_DOCX_PACKAGE'` when the bytes are not a ZIP archive this package can read
  */
 export function unzipDocx(input) {
     const source = toUint8Array(input);
     if (source.length < 22) {
-        throw new Error('Invalid DOCX: ZIP end record not found.');
+        throw invalidPackage('Invalid DOCX: ZIP end record not found.');
     }
 
     const view = new DataView(source.buffer, source.byteOffset, source.byteLength);
@@ -103,14 +109,14 @@ export function unzipDocx(input) {
     }
 
     if (eocd < 0) {
-        throw new Error('Invalid DOCX: ZIP end record not found.');
+        throw invalidPackage('Invalid DOCX: ZIP end record not found.');
     }
 
     const count = view.getUint16(eocd + 10, true);
     const centralOffset = view.getUint32(eocd + 16, true);
 
     if (count === 0xffff || centralOffset === 0xffffffff) {
-        throw new Error('Unsupported DOCX: ZIP64 archives are not supported.');
+        throw invalidPackage('Unsupported DOCX: ZIP64 archives are not supported.');
     }
 
     const entries = new Map();
@@ -118,14 +124,14 @@ export function unzipDocx(input) {
 
     for (let index = 0; index < count; index++) {
         if (offset + 46 > source.length || view.getUint32(offset, true) !== 0x02014b50) {
-            throw new Error('Invalid DOCX: central directory is corrupt.');
+            throw invalidPackage('Invalid DOCX: central directory is corrupt.');
         }
 
         const flags = view.getUint16(offset + 8, true);
         const method = view.getUint16(offset + 10, true);
 
         if (flags & 1) {
-            throw new Error('Unsupported DOCX: encrypted ZIP entries are not supported.');
+            throw invalidPackage('Unsupported DOCX: encrypted ZIP entries are not supported.');
         }
 
         const compressedSize = view.getUint32(offset + 20, true);
@@ -135,13 +141,13 @@ export function unzipDocx(input) {
         const localOffset = view.getUint32(offset + 42, true);
 
         if (offset + 46 + nameLength > source.length) {
-            throw new Error('Invalid DOCX: central directory entry name extends beyond bounds.');
+            throw invalidPackage('Invalid DOCX: central directory entry name extends beyond bounds.');
         }
 
         const name = textDecoder.decode(source.subarray(offset + 46, offset + 46 + nameLength));
 
         if (localOffset + 30 > source.length || view.getUint32(localOffset, true) !== 0x04034b50) {
-            throw new Error('Invalid DOCX: local entry is corrupt.');
+            throw invalidPackage('Invalid DOCX: local entry is corrupt.');
         }
 
         const localNameLength = view.getUint16(localOffset + 26, true);
@@ -149,16 +155,21 @@ export function unzipDocx(input) {
         const start = localOffset + 30 + localNameLength + localExtraLength;
 
         if (start + compressedSize > source.length) {
-            throw new Error('Invalid DOCX: local entry data extends beyond archive bounds.');
+            throw invalidPackage('Invalid DOCX: local entry data extends beyond archive bounds.');
         }
 
         const compressed = source.subarray(start, start + compressedSize);
 
         if (method !== 0 && method !== 8) {
-            throw new Error(`Unsupported DOCX compression method: ${method}.`);
+            throw invalidPackage(`Unsupported DOCX compression method: ${method}.`);
         }
 
-        const payload = method === 8 ? inflateSync(compressed) : new Uint8Array(compressed);
+        let payload;
+        try {
+            payload = method === 8 ? inflateSync(compressed) : new Uint8Array(compressed);
+        } catch (error) {
+            throw invalidPackage(`Invalid DOCX: entry "${name}" could not be decompressed (${error?.message || error}).`, error);
+        }
         entries.set(name, payload);
         offset += 46 + nameLength + extraLength + commentLength;
     }

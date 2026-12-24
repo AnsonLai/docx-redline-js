@@ -88,7 +88,8 @@ const RULES = Object.freeze({
     SECTION_BREAK_PARAGRAPH: ['target-safety', 'manual_document_resolution', 'manual_resolution'],
     UNSAFE_PARAGRAPH_PLACEMENT: ['target-safety', 'manual_document_resolution', 'manual_resolution'],
     UNSUPPORTED_REVISION_VIEW_MUTATION: ['target-safety', 'manual_document_resolution', 'manual_resolution'],
-    UNSUPPORTED_STRICT_OOXML: ['open', 'manual_document_resolution', 'manual_resolution']
+    UNSUPPORTED_STRICT_OOXML: ['open', 'manual_document_resolution', 'manual_resolution'],
+    INVALID_DOCX_PACKAGE: ['open', 'manual_document_resolution', 'manual_resolution']
 });
 
 function issueSummary(error) {
@@ -162,6 +163,16 @@ export function normalizeErrorWithRecovery(error, context = {}) {
         ...(summary ? { issueSummary: summary } : {}),
         recovery
     };
+}
+
+/**
+ * Build a throwable Error that already carries the recovery envelope (`stage`, `category`, `recovery`), for failures
+ * raised before there is a result object to put the error in. Normalizing it again returns the same envelope.
+ */
+export function createErrorWithRecovery(code, message, { cause } = {}) {
+    const error = cause === undefined ? new Error(message) : new Error(message, { cause });
+    const { message: _message, ...envelope } = normalizeErrorWithRecovery({ code, message });
+    return Object.assign(error, envelope);
 }
 
 export function createRetryPlan({

@@ -142,6 +142,26 @@ if (result.written) {
 }
 ```
 
+`openDocx` **throws** when the package cannot be opened; there is no result object yet. The thrown `Error` carries the
+same `code`, `stage: 'open'`, `category` and `recovery` properties as errors in operation results, so a host can
+forward them without normalizing:
+
+```js
+let doc;
+try {
+  doc = openDocx(bytes);
+} catch (error) {
+  if (!error.recovery) throw error; // e.g. TypeError: the argument was not binary data
+  return { status: 'error', error: { code: error.code, message: error.message, recovery: error.recovery } };
+}
+```
+
+- `INVALID_DOCX_PACKAGE`: the bytes are not a ZIP archive this package can read (not a ZIP, empty, truncated, damaged,
+  encrypted or ZIP64). The message names the cause.
+- `UNSUPPORTED_STRICT_OOXML`: the document is saved as Strict Open XML.
+
+A readable ZIP without `word/document.xml` still opens; `inspect()` then returns `status: 'error'` with `MISSING_PART`.
+
 ## Key APIs by Use Case
 
 ### Apply a text edit with tracked changes
@@ -854,6 +874,9 @@ When the CLI or runner returns an error code, follow these specific recovery act
 | `COMMENTED_CONTENT_MERGE` / `COMMENTED_CONTENT_DELETE` | Operation would overwrite, revert, or delete content with comments. | Fails closed to prevent orphaned comment threads. Report the comment author and text to the user; resolve the comment before re-editing. |
 | `INVALID_OPERATION` | Operation object violates schema or has incompatible fields. | Validate the JSON structure against [`document-operations.schema.json`](schemas/document-operations.schema.json) before targeting is attempted. |
 | `UNCHANGED_PARAGRAPH_MARKDOWN` | Inline Markdown would reinterpret a line copied from a multi-paragraph source. | Follow `narrow_range`. Target only the changed paragraphs. For intentional formatting, target the specific text with a formatting operation. |
+| `AMBIGUOUS_PATCH_SOURCE` | A `replacements[].find` string occurs more than once in the target paragraph. Matching is literal and case-sensitive, and also matches inside longer words. | Read `candidates[]` (`occurrence`, `start`, `end`, `excerpt`). Retry with the wanted candidate's `occurrence` on that replacement, or a longer `find` that matches once. To change every match, send one replacement per occurrence. In a batch, the code is in `results[].error`; the top-level error is `BATCH_OPERATION_FAILED`. |
+| `PATCH_SOURCE_NOT_FOUND` | A `replacements[].find` string, or the requested `occurrence` of it, is not in the target paragraph (`matchCount` gives the number found). | Copy `find` verbatim from the inspected `exactText`, or lower `occurrence`. |
+| `INVALID_DOCX_PACKAGE` | `openDocx` or the CLI was given bytes that are not a readable ZIP archive (not a ZIP, empty, truncated, damaged, encrypted or ZIP64). | Do not retry with the same bytes. Check that the whole file was read; otherwise ask the user to open it in Word and save a new copy. |
 | `UNSUPPORTED_STRICT_OOXML` | `openDocx` or the CLI opened a document saved as Strict Open XML (ISO/IEC 29500 Strict), which is not supported. | Do not retry. Ask the user to open it in Word and save it as a regular Word Document (.docx). |
 | `STRUCTURED_CONTENT_INVALID` | Malformed Markdown table or structure in replacement text. | Ensure tables include a separator row (`\| --- \| --- \|`) and consistent column counts; do not downgrade to raw text. |
 

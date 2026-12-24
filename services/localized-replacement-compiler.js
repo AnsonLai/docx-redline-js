@@ -100,10 +100,11 @@ function preserveEquivalentBoundarySpaces(sourceSlice, find, replace) {
     return effective.join('');
 }
 
-function offsetCandidate(sourceText, start, length) {
+function offsetCandidate(sourceText, start, length, occurrence) {
     const excerptStart = Math.max(0, start - 40);
     const excerptEnd = Math.min(sourceText.length, start + length + 40);
     return {
+        occurrence,
         start,
         end: start + length,
         excerpt: sourceText.slice(excerptStart, excerptEnd)
@@ -247,10 +248,10 @@ export function compileExactReplacements(
                 ok: false,
                 error: patchError(
                     'AMBIGUOUS_PATCH_SOURCE',
-                    `Patch source matched ${offsets.length} locations; provide occurrence.`,
+                    `Patch source matched ${offsets.length} locations; provide occurrence (1 to ${offsets.length}, as numbered in candidates) or a longer find string that matches once.`,
                     itemField,
                     'choose_occurrence',
-                    { candidates: offsets.map(start => offsetCandidate(sourceText, start, replacement.find.length)) }
+                    { candidates: offsets.map((start, index) => offsetCandidate(sourceText, start, replacement.find.length, index + 1)) }
                 )
             };
         }

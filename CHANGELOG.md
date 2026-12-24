@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- `openDocx`, the package revision token and the CLI report input that is not a readable ZIP archive (not a ZIP, empty,
+  truncated, damaged, encrypted or ZIP64) as `INVALID_DOCX_PACKAGE`. The error had no `code`, and the CLI reported
+  `CLI_FAILED`. Existing messages are unchanged; a decompression failure now names the package entry.
+- Errors thrown by `openDocx` (`INVALID_DOCX_PACKAGE`, `UNSUPPORTED_STRICT_OOXML`) carry `stage`, `category` and
+  `recovery`, like errors in operation results.
+- `AMBIGUOUS_PATCH_SOURCE` candidates include the `occurrence` number that selects them, and the message says how to
+  retry. When the edit is refused has not changed.
+
 ## 0.11.4
 
 See [docs/releases/0.11.4.md](docs/releases/0.11.4.md).

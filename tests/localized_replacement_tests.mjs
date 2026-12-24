@@ -88,6 +88,15 @@ const ambiguous = compileExactReplacements('Party pays Party.', [
 assert.equal(ambiguous.ok, false);
 assert.equal(ambiguous.error.code, 'AMBIGUOUS_PATCH_SOURCE');
 assert.equal(ambiguous.error.candidates.length, 2);
+assert.equal(ambiguous.error.recovery.action, 'choose_occurrence');
+assert.match(ambiguous.error.message, /provide occurrence \(1 to 2/);
+// Each candidate names the `occurrence` that selects it, so the retry needs no counting.
+assert.deepEqual(ambiguous.error.candidates.map(({ occurrence, start }) => [occurrence, start]), [[1, 0], [2, 11]]);
+for (const { occurrence, start } of ambiguous.error.candidates) {
+    const retried = compileExactReplacements('Party pays Party.', [{ find: 'Party', replace: 'Buyer', occurrence }]);
+    assert.equal(retried.ok, true);
+    assert.equal(retried.replacements[0].start, start);
+}
 
 const missing = compileExactReplacements('Party pays Party.', [
     { find: 'Seller', replace: 'Buyer' }
@@ -256,5 +265,24 @@ assert.equal(rolledBack.rolledBack, true);
 assert.equal(rolledBack.documentXml, rollbackSource);
 assert.equal(rolledBack.results[0].change.committed, false);
 assert.equal(rolledBack.results[0].change.finalDisposition, 'rolled_back');
+
+// Facade: Word's rejected view of a split paragraph is one paragraph that says "Sentence" twice. The refusal is correct
+// and leaves the package alone; the candidate's occurrence is enough to retry.
+{
+    const { readFile } = await import('node:fs/promises');
+    const { openDocx } = await import('../node/index.js');
+    const doc = openDocx(await readFile(new URL('./fixtures/paragraph-boundaries/split-middle-rejected.docx', import.meta.url)));
+    const exactText = doc.inspect().paragraphs[0].text;
+    assert.equal(exactText, 'Sentence one. Sentence two.');
+    const edit = extra => [{ type: 'replace', target: { exactText }, replacements: [{ find: 'Sentence', replace: 'Clause', ...extra }] }];
+    const refused = await doc.applyOperations(edit(), { author: 'Tester' });
+    assert.equal(refused.status, 'error');
+    const { error } = refused.results[0];
+    assert.equal(error.code, 'AMBIGUOUS_PATCH_SOURCE');
+    assert.equal(doc.inspect().paragraphs[0].text, exactText);
+    const retried = await doc.applyOperations(edit({ occurrence: error.candidates[1].occurrence }), { author: 'Tester' });
+    assert.equal(retried.status, 'ok');
+    assert.equal(doc.inspect().paragraphs[0].text, 'Sentence one. Clause two.');
+}
 
 console.log('localized replacement tests passed');
