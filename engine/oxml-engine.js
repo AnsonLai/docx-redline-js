@@ -28,7 +28,7 @@ import { applySurgicalMode } from './surgical-mode.js';
 import { applyReconstructionMode } from './reconstruction-mode.js';
 import { applyTableReconciliation, applyTextToTableTransformation } from './table-mode.js';
 import { getDefaultAuthor } from '../adapters/config.js';
-import { containsOnlyFormattingRevisions, containsTrackedChanges, getTrackedChangeAuthors, hasUnattributedTrackedChange, resolveExistingRevisionsPolicy, withOoxmlSourceType } from '../core/word-xml.js';
+import { containsOnlyFormattingRevisions, containsTrackedChanges, getForeignFormattingOnlyRevisions, getTrackedChangeAuthors, hasUnattributedTrackedChange, resolveExistingRevisionsPolicy, withOoxmlSourceType } from '../core/word-xml.js';
 import { clonePropertiesWithoutRevisionHistory, refreshRunPropertyChangeIds } from '../core/revision-cloning.js';
 import {
     NS_W,
@@ -171,6 +171,16 @@ function restoreInsertedParagraphMark(oxml, metadata) {
     return serializeXml(parsed.doc);
 }
 
+const revisionIdOf = node => node.getAttribute('w:id') || node.getAttributeNS?.(NS_W, 'id') || '';
+
+/** True when every listed run or paragraph formatting change is still in the output. */
+function keepsFormattingRevisions(oxml, ids) {
+    const doc = parseOoxmlSafe(oxml, 'text/xml').doc;
+    if (!doc) return false;
+    const present = new Set(['rPrChange', 'pPrChange'].flatMap(name => getElementsByTagNSOrTag(doc, NS_W, name).map(revisionIdOf)));
+    return [...ids].every(id => present.has(id));
+}
+
 /**
  * Applies redline track changes to OOXML by modifying the DOM in-place.
  *
@@ -200,6 +210,8 @@ export async function applyRedlineToOxml(oxml, originalText, modifiedText, optio
     let preservedInsertedParagraphMark = null;
     let keptRunFormattingRevisions = false;
     let crossAuthorSourceInsertionIds = null;
+    let protectedForeignFormattingIds = null;
+    let editsAroundForeignFormatting = false;
     let existingRevisionsPolicy = options.existingRevisions || 'merge-same-author';
     const keepNormalizedNoOp = existingRevisionsPolicy === 'accept-all-first-keep-normalized';
     const finalize = result => {
@@ -236,6 +248,23 @@ export async function applyRedlineToOxml(oxml, originalText, modifiedText, optio
             }
             withStatus.oxml = refreshDuplicatedRunFormattingRevisionIds(withStatus.oxml, revisionIdAllocator);
         }
+        // Fail closed as the policy always did when the edit cannot be made around that formatting: either the
+        // output lost a formatting change, or slicing could not produce the text (a paragraph turned into a list).
+        if (editsAroundForeignFormatting && (withStatus.status === 'error'
+            ? withStatus.error?.code === 'PATCH_ROUNDTRIP_MISMATCH'
+            : withStatus.hasChanges && protectedForeignFormattingIds
+                && !keepsFormattingRevisions(withStatus.oxml, protectedForeignFormattingIds))) {
+            return withOoxmlSourceType({
+                oxml: inputOoxml,
+                hasChanges: false,
+                status: 'error',
+                error: {
+                    code: 'EXISTING_REVISIONS',
+                    message: 'This edit cannot be made without disturbing another reviewer\'s pending formatting change, so it was refused. Make a smaller text edit, or ask for the formatting change to be accepted or rejected first.',
+                    currentPolicy: 'merge-same-author'
+                }
+            });
+        }
         if (preservedInsertedParagraphMark && withStatus.hasChanges && typeof withStatus.oxml === 'string') {
             withStatus.oxml = restoreInsertedParagraphMark(withStatus.oxml, preservedInsertedParagraphMark);
         }
@@ -258,6 +287,20 @@ export async function applyRedlineToOxml(oxml, originalText, modifiedText, optio
     if (existingRevisionsPolicy === 'auto') {
         existingRevisionsPolicy = resolveExistingRevisionsPolicy('auto', xmlDoc, author);
         options = { ...options, existingRevisions: existingRevisionsPolicy };
+    }
+    if (existingRevisionsPolicy === 'merge-same-author') {
+        // Another reviewer's pending run or paragraph formatting is not text history, so the default
+        // policy edits around it, the way slicing does. Anything else of theirs is still refused below.
+        const foreignFormatting = getForeignFormattingOnlyRevisions(xmlDoc, author);
+        if (foreignFormatting.length > 0) {
+            log('[OxmlEngine] Other reviewers have formatting changes only; editing around them');
+            editsAroundForeignFormatting = true;
+            existingRevisionsPolicy = 'slice-cross-author';
+            options = { ...options, existingRevisions: existingRevisionsPolicy };
+            if (options.generateRedlines !== false) {
+                protectedForeignFormattingIds = new Set(foreignFormatting.map(revisionIdOf).filter(Boolean));
+            }
+        }
     }
 
     const parseError = xmlDoc ? getXmlParseError(xmlDoc) : null;
@@ -303,7 +346,7 @@ export async function applyRedlineToOxml(oxml, originalText, modifiedText, optio
             const isSameAuthor = authors.length > 0
                 && !hasUnattributedTrackedChange(xmlDoc)
                 && authors.every(a => a.trim().toLowerCase() === currentAuthor);
-            if (isSameAuthor && containsOnlyFormattingRevisions(xmlDoc)) {
+            if (isSameAuthor && containsOnlyFormattingRevisions(xmlDoc, { includeTableProperties: true })) {
                 // Pending same-author formatting (a tracked bold, a tracked alignment) is not text
                 // history: rejecting it to reach a baseline would drop the formatting from Accept All
                 // without a trace. The properties stay and new text revisions are layered around them.
@@ -353,7 +396,7 @@ export async function applyRedlineToOxml(oxml, originalText, modifiedText, optio
                     });
                 }
                 keptRunFormattingRevisions = getElementsByTagNSOrTag(xmlDoc, NS_W, 'rPrChange').length > 0;
-                if (containsTrackedChanges(xmlDoc) && !containsOnlyFormattingRevisions(xmlDoc)) {
+                if (containsTrackedChanges(xmlDoc) && !containsOnlyFormattingRevisions(xmlDoc, { includeTableProperties: true })) {
                     return finalize({
                         oxml: inputOoxml,
                         hasChanges: false,

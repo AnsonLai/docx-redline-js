@@ -468,6 +468,8 @@ still be re-exported from `index.js`.
   to inspect existing revisions. By default (`existingRevisions: 'merge-same-author'`),
   subsequent edits from the same author are merged against the pre-revision baseline
   while revisions from different authors fail closed with `EXISTING_REVISIONS`.
+  Run and paragraph formatting by another author is the exception: the edit is made
+  around it (`getForeignFormattingOnlyRevisions`), and refused if it would be lost.
   Revised paragraphs containing comment anchors fail closed with
   `COMMENTED_CONTENT_MERGE`; never discard anchors as a side effect of restoring
   the pre-revision baseline.

@@ -163,6 +163,7 @@ export function applyTextToTableTransformation(xmlDoc, modifiedText, serializer,
                     if (text.trim()) {
                         const delText = createWordElement(workingDoc, 'w:delText');
                         delText.textContent = text;
+                        if (/^\s|\s$/.test(text)) delText.setAttribute('xml:space', 'preserve');
                         t.parentNode.replaceChild(delText, t);
                     }
                 });

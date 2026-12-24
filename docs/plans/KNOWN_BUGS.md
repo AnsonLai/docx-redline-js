@@ -169,23 +169,15 @@ Not supported yet:
 - Creating a header or footer part that does not exist (it needs a new part, relationship, `sectPr` reference and content
   type), removing one, or changing `titlePg` / `evenAndOddHeaders`.
 - Text boxes, images and drawings inside headers and footers are not inspected or edited; only their paragraph text is.
-- The field guard applies only to header and footer operations. Body edits that touch a field's cached result are not
-  refused the same way, so avoid targeting field text (cross-references, dates, page references) in the body.
-  - **Reproduced on 0.11.3 source (2026-11-14), all returned `applied`:** changing a `REF` result ("Section 4.2" to "4.3")
-    wraps the cached result in `w:del` and inserts the new text after the field's `end` mark; editing a `w:fldSimple PAGE`
-    result duplicates the `w:fldSimple`, one copy holding the deletion and one the insertion; deleting a paragraph that
-    holds a field deletes its text and result but leaves the `begin`, `instrText`, `separate` and `end` runs. Editing text
-    around a field is fine. What Word shows after Accept All for these outputs has not been checked.
-  - **Proposed fix (medium):** run the guard per operation in `services/document-operation-applier.js`, next to
-    `verifyNonTextContent`, with a DOM version of `countRevisionsInsideFields` (`services/headers-footers.js`) comparing
-    the savepoint with the result. Skip it when the source has no `w:fldChar` or `w:fldSimple`. Refuse with the existing
-    `FIELD_EDIT_REFUSED`.
-  - **Decide first:** this newly refuses edits of cross-reference, `DATE`, `PAGE`, `SEQ`, `MERGEFIELD` and field-form
-    `HYPERLINK` results, any edit of a table-of-contents entry, and deleting a whole paragraph that contains a field. The
-    last one would regress "delete this clause" unless deletion is made field-aware (wrap the whole field in `w:del`,
-    `instrText` to `delInstrText`), which is a larger change. Real contracts are full of `REF` fields, so ship it with a
-    `warn` mode like `verifyRevisionFidelity`, and consider a capability flag. `w:hyperlink` elements are not fields and
-    are unaffected.
+- The field guard refuses only header and footer operations. A body edit that changes a field applies with a
+  `FIELD_CHANGED` warning, in the result and the receipt (after 0.11.4). It is not refused, because contracts are full of
+  `REF` fields and "delete this clause" has to work. The warning names the field and covers an edited result, a partly
+  deleted or duplicated field, and a field removed by an edit that was not a deletion. `w:hyperlink` elements are not fields.
+  - **Still open, the output shape itself:** changing a `REF` result ("Section 4.2" to "4.3") wraps the cached result in
+    `w:del` and inserts the new text after the field's `end` mark; editing a `w:fldSimple PAGE` result duplicates the
+    `w:fldSimple`; deleting a paragraph that holds a field leaves the `begin`, `instrText`, `separate` and `end` runs.
+    What Word shows after Accept All for these has not been checked. Field-aware deletion (wrap the whole field in
+    `w:del`, `instrText` to `delInstrText`) is a larger change.
 
 ## 5. Comment Threads
 
@@ -202,9 +194,13 @@ Not supported yet:
 - A `commentsExtensible.xml` entry we add copies the comment's `w:date` as `dateUtc`. That is exact for comments written by
   this package (real UTC), but Word writes `w:date` as local time, so an entry added for a Word-authored comment that lacked
   one would carry local time labeled as UTC.
-- When the last comment is deleted, `commentsExtended.xml`, `commentsIds.xml` and `commentsExtensible.xml` stay in the
-  package as empty parts, with their content types and relationships. Word opens this without complaint, but the parts are
-  not removed.
+- When the last comment is deleted, `comments.xml`, `commentsExtended.xml`, `commentsIds.xml` and
+  `commentsExtensible.xml` are removed with their content types and relationships (after 0.11.4), and
+  `artifactsChanged` lists them. `people.xml` stays, because it also describes the authors of tracked changes. A package
+  whose body still has a comment anchor keeps the parts.
+- **Still open: commenting in a package without `word/_rels/document.xml.rels`.** The comment is reported as applied, but
+  `comments.xml` gets no relationship, and a later `deleteComments` fails with `PACKAGE_VALIDATION`. Word always writes
+  that part, so only hand-built packages are affected.
 
 ## 6. Package Repair
 
@@ -295,6 +291,23 @@ count, bold and italic; no repair prompt) with one-off scripts. They are not cas
   from text the operation inserts (the effective formatting stays). Test: `tests/cross_author_slicing_synthetic_tests.mjs`.
 - Benchmark fixes (false list items, missing list numbering, namespace loss, BOM, Strict refusal): see section 11.
 
+### Fixed after 0.11.4
+
+- **Another author's pending formatting blocked a text edit under `merge-same-author`.** When a target's only changes by
+  other reviewers are `w:rPrChange` and `w:pPrChange`, the default policy now edits around them. The engine decides on
+  everything it is given (a whole table, a range) and uses the slicing path
+  (`getForeignFormattingOnlyRevisions`, `core/word-xml.js`). An edit that would lose the other reviewer's change, or that
+  slicing cannot express (turning the paragraph into a list), is still refused with `EXISTING_REVISIONS`. So are another
+  reviewer's text, move, table, row and cell property changes.
+- **A same-author table edit dropped that author's pending table properties.** `w:tblPrChange`, `w:trPrChange` and
+  `w:tcPrChange` now stay pending through a Markdown-table `redline`. Rows and cells are matched by position, so added or
+  removed rows leave a kept change on its own cell. Two readers had to change with it: a row deletion is written before a
+  `w:trPrChange`, not inside its old properties, and `gridSpan`/`vMerge` are read from the current cell properties only.
+- **Replacing a paragraph with a table failed with `GENERATED_OOXML_INVALID` (`MISSING_SPACE_PRESERVE`)** when one of its
+  runs began or ended with a space. The deleted text now carries `xml:space="preserve"`.
+
+Test: `tests/field_warning_pending_formatting_comment_parts_tests.mjs`.
+
 ### Still open
 
 - **A superseded receipt does not say what replaced it.** When a later operation of a batch re-edits a paragraph, the
@@ -306,18 +319,6 @@ count, bold and italic; no repair prompt) with one-off scripts. They are not cas
     `compactReceipt`, `services/error-recovery.js` and the example wrapper read only `revisionItems`, `committed` and
     `operationIndex`, so they need no change. A new `finalDisposition: 'superseded'` would be a breaking change; moving
     the ids to the later receipt would be wrong, because they are not in the output.
-- **Another author's pending formatting blocks a text edit under `merge-same-author`.** A `w:rPrChange` or `w:pPrChange` by
-  reviewer B in the target paragraph refuses author A's text edit with `EXISTING_REVISIONS`, although the two do not
-  overlap. Today's way through is `existingRevisions: 'auto'` or `'slice-cross-author'`.
-  - **Proposed fix (small to medium), a policy decision:** let a paragraph whose only foreign revisions are `w:rPrChange`
-    and `w:pPrChange` through the default policy, leaving them untouched. Two gates raise the refusal, and both need the
-    same exclusion: `services/document-operation-mutations.js` (before the engine runs) and the existing-revisions branch
-    of `applyRedlineToOxml`; mirror it in `services/operation-preflight.js`. The cross-author run-split fix this depended on is done. Keep the predicate
-    to run and paragraph formatting: `tests/merge_same_author_tests.mjs` pins a foreign `w:tcPrChange` as
-    `EXISTING_REVISIONS`. An agent tried this on a copy of the repo: replace elsewhere, inside the run, the whole run, a
-    delete, a redline and a foreign `w:pPrChange` all applied, with Reject All restoring the source and B's change
-    untouched. Not applied here. `tests/pending_same_author_run_formatting_tests.mjs` ("Another author is still refused")
-    would flip to success.
 - **Deleting an own inserted paragraph keeps an empty paragraph when paragraph properties differ.** The emptied paragraph
   is removed when it carries the inserted mark, or when the previous inserted paragraph has identical paragraph
   properties (`removeEmptiedOwnInsertedParagraph`, `services/document-operation-mutations.js`). Otherwise the empty
@@ -333,18 +334,8 @@ count, bold and italic; no repair prompt) with one-off scripts. They are not cas
     the previous paragraph already has its own `w:pPrChange`. Accept All then shows no empty paragraph and the previous
     paragraph keeps its own properties; Reject All restores the target's original properties. An agent hand-built that
     output and the library's Accept and Reject gave the expected result; the fix itself is not written.
-- **Pending table property changes are merged to baseline by a same-author table edit.** A paragraph edit inside a cell
-  never sees them (its scope is the paragraph). A Markdown-table `redline`, which passes the whole `w:tbl` to the engine,
-  rejects that author's pending `w:tblPrChange`, `w:trPrChange` and `w:tcPrChange`, so Accept All loses the pending
-  alignment, row or shading change. Reproduced on 0.11.3 source. No operation of this package writes these revisions;
-  they come from Word.
-  - **Proposed fix (small):** in `rejectTrackedChangesInOoxml` (`services/revision-comment-management.js`), make
-    `_keepFormattingChanges` keep the three table kinds too, and accept them in the engine's check after the merge
-    (`containsOnlyFormattingRevisions`, `core/word-xml.js`). Use a separate predicate for any cross-author gate (see
-    the policy item above). Tried on a copy of the repo: the changes stayed pending and Reject All restored the source. Untested: a table
-    rebuilt with rows or columns added or removed, where a kept `w:tcPrChange` could land on the wrong cell.
-  - **Related:** with `existingRevisions: 'auto'`, a table edit over another author's table-level changes resolves the
-    policy from the target paragraph only, so the engine refuses with `EXISTING_REVISIONS` and does not slice.
+- **`auto` does not slice table-level changes.** With `existingRevisions: 'auto'`, a table edit over another author's
+  table-level changes resolves the policy from the target paragraph only, so the engine refuses with `EXISTING_REVISIONS`.
 - Generated numbering ids can still collide across separate calls whose runtime context is not given the document's numbering
   (`completed/2026-10-01-consumer-reported-library-issues.md`, WP-3 residual). Since `4718c36` this is detected, not silent: merging the
   parts through `mergeNumberingParts` / `ensureNumberingArtifactsInZip` (the single merge, used by `openDocx`) throws
@@ -389,14 +380,10 @@ Further coverage could combine comment anchors, list formatting and mixed pendin
 
 ### Body field cases
 
-Before deciding on the body field guard (section 4), pin today's behaviour and learn what Word does with it:
-
-- Library suite: the three reproduced shapes (edit a `REF` result, edit a `w:fldSimple PAGE` result, delete a paragraph
-  that holds a field) plus an edit next to a field, asserting the current output shape, so a later guard changes the
-  assertions on purpose.
-- Word lane: the same four as fixtures, recording the text after Accept All and Reject All and after updating fields
-  (`Fields.Update`). That shows whether today's output leaves a stray literal or a broken field, which is the evidence
-  the guard decision needs.
+`tests/field_warning_pending_formatting_comment_parts_tests.mjs` covers the three reproduced shapes and edits next to a field, asserting the
+`FIELD_CHANGED` warning (section 4). Still to do, in the Word lane: the same cases as fixtures, recording the text after
+Accept All and Reject All and after updating fields (`Fields.Update`). That shows whether the output leaves a stray
+literal or a broken field, which is the evidence a field-aware edit needs.
 
 ## 10. GitHub workflow maintenance
 

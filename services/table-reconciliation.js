@@ -227,7 +227,10 @@ export function serializeVirtualGridToOoxml(grid, operations, options) {
         if (rowDeleteOp && generateRedlines) {
             const metadata = createRevisionMetadata(author, revisionIdAllocator);
             const delMark = `<w:del w:id="${metadata.id}" w:author="${escapeXml(metadata.author)}" w:date="${metadata.date}"/>`;
-            if (trPr.includes('</w:trPr>')) {
+            if (trPr.includes('<w:trPrChange')) {
+                // A pending row property change comes last in w:trPr and nests a w:trPr of its own.
+                trPr = trPr.replace('<w:trPrChange', `${delMark}<w:trPrChange`);
+            } else if (trPr.includes('</w:trPr>')) {
                 trPr = trPr.replace('</w:trPr>', `${delMark}</w:trPr>`);
             } else {
                 trPr = `<w:trPr>${delMark}</w:trPr>`;

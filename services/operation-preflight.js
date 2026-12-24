@@ -4,7 +4,7 @@
 
 import { parseOoxmlSafe } from '../adapters/xml-adapter.js';
 import { getDefaultAuthor } from '../adapters/config.js';
-import { containsTrackedChanges, getTrackedChangeAuthors, hasUnattributedTrackedChange, resolveExistingRevisionsPolicy } from '../core/word-xml.js';
+import { containsTrackedChanges, getForeignFormattingOnlyRevisions, getTrackedChangeAuthors, hasUnattributedTrackedChange, resolveExistingRevisionsPolicy } from '../core/word-xml.js';
 import { NS_W } from '../core/types.js';
 import { extractCanonicalParagraphText } from '../core/paragraph-text.js';
 import {
@@ -374,7 +374,8 @@ export function preflightOperations(documentXml, operations, author, options = {
                     const allSame = authors.length > 0
                         && !hasUnattributedTrackedChange(paragraph)
                         && authors.every(a => a.trim().toLowerCase() === opAuthor);
-                    if (!allSame && existingPolicy === 'merge-same-author') {
+                    if (!allSame && existingPolicy === 'merge-same-author'
+                        && getForeignFormattingOnlyRevisions(paragraph, authorUsed).length === 0) {
                         error = {
                             code: 'EXISTING_REVISIONS',
                             message: `Target paragraph contains tracked changes from another author (${[...authors, ...(hasUnattributedTrackedChange(paragraph) ? ['unattributed'] : [])].join(', ')}). Use existingRevisions: "slice-cross-author" for a surgical edit that preserves reviewer history; accepting or rejecting revisions requires separate authorization.`,

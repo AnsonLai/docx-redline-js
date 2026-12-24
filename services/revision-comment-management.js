@@ -493,9 +493,9 @@ export function rejectTrackedChangesInOoxml(oxml, options = {}) {
 
     rejectedCount += removeMoveRangeMarkers(xmlDoc, filter);
 
-    // Internal (same-author merge): run and paragraph formatting changes stay pending.
+    // Internal (same-author merge): formatting changes, table properties included, stay pending.
     const changeTags = options._keepFormattingChanges === true
-        ? ['tblPrChange', 'trPrChange', 'tcPrChange']
+        ? []
         : ['rPrChange', 'pPrChange', 'tblPrChange', 'trPrChange', 'tcPrChange'];
     for (const localName of changeTags) {
         for (const changeNode of getWordElementsByLocalName(xmlDoc, localName)) {

@@ -7,7 +7,7 @@
  */
 
 import { getDefaultAuthor } from '../adapters/config.js';
-import { applyThreadResolutionToParts, commentParaId, reconcileCommentSiblingParts } from '../services/comment-thread-parts.js';
+import { applyThreadResolutionToParts, commentParaId, reconcileCommentSiblingParts, removeCommentParts } from '../services/comment-thread-parts.js';
 import { collectRevisionIds, countRevisionsInsideFields, discoverHeaderFooterParts, isHeaderFooterPath, renumberCollidingRevisionIds, resolvePartSelector } from '../services/headers-footers.js';
 import { inspectDocumentParts } from '../services/document-inspection.js';
 import { applyOperationsToDocumentXml, preflightOperations } from '../services/standalone-operation-runner.js';
@@ -998,8 +998,12 @@ export class DocxDocument {
 
         working.set('word/document.xml', textEncoder.encode(serializer.serializeToString(documentParsed.doc)));
 
+        const commentsLeft = remainingParsed.doc.getElementsByTagNameNS('*', 'comment').length > 0
+            || ['commentRangeStart', 'commentRangeEnd', 'commentReference'].some(name => documentParsed.doc.getElementsByTagNameNS('*', name).length > 0);
+        let removedParts = [];
         try {
-            reconcileCommentSiblings(working);
+            if (commentsLeft) reconcileCommentSiblings(working);
+            else removedParts = removeCommentParts(working);
             const finalZip = new MemoryZip(working);
             await repairKnownContentTypes(finalZip);
             if (options.validate !== false) await validateDocxPackage(finalZip);
@@ -1009,7 +1013,8 @@ export class DocxDocument {
 
         const artifactsChanged = [...working]
             .filter(([name, data]) => !this.entries.has(name) || !areByteArraysEqual(data, this.entries.get(name)))
-            .map(([name]) => name);
+            .map(([name]) => name)
+            .concat(removedParts);
         this.entries = working;
         const outputBytes = this.toUint8Array();
         this.originalBytes = outputBytes;

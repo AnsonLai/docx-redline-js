@@ -9,7 +9,6 @@ import { serializeXml } from '../adapters/xml-adapter.js';
 import {
     getElementsByTagNS,
     getElementsByTagNSOrTag,
-    getFirstElementByTag,
     getFirstElementByTagNS
 } from '../core/xml-query.js';
 import { ingestParagraphElement } from './ingestion-paragraph.js';
@@ -51,10 +50,10 @@ export function ingestTableToVirtualGrid(tableNode) {
             }
             if (gridCol >= colCount) break;
 
-            const gridSpanEl = tcPr ? (getFirstElementByTagNS(tcPr, NS_W, 'gridSpan') || getFirstElementByTag(tcPr, 'w:gridSpan')) : null;
+            const gridSpanEl = directProperty(tcPr, 'gridSpan');
             const colSpan = parseInt(gridSpanEl?.getAttribute('w:val') || '1', 10);
 
-            const vMergeEl = tcPr ? (getFirstElementByTagNS(tcPr, NS_W, 'vMerge') || getFirstElementByTag(tcPr, 'w:vMerge')) : null;
+            const vMergeEl = directProperty(tcPr, 'vMerge');
             const vMergeVal = vMergeEl?.getAttribute('w:val');
             const hasVMerge = vMergeEl !== null;
 
@@ -125,6 +124,12 @@ export function ingestTableToVirtualGrid(tableNode) {
         tblGridXml: extractTblGrid(tableNode),
         trPrList: Array.from(trElements).map(tr => extractTrPr(tr))
     };
+}
+
+/** A direct child of w:tcPr: a pending w:tcPrChange nests the previous properties under the same names. */
+function directProperty(tcPr, localName) {
+    return Array.from(tcPr?.childNodes || []).find(node => node.nodeType === 1
+        && (node.localName || String(node.nodeName).replace(/^.*:/, '')) === localName) || null;
 }
 
 function createRegularCell(rowIdx, gridCol, colSpan, tc, tcPr) {
