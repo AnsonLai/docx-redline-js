@@ -18,7 +18,7 @@ import {
 import { getAllReferencedNumIdElements, getCurrentChild } from '../core/current-properties.js';
 import { findReconstructionParagraphRange } from '../engine/reconstruction-mapper.js';
 import { createRevisionMetadata } from '../core/types.js';
-import { containsTrackedChanges, getTrackedChangeAuthors, hasUnattributedTrackedChange, createWordElement, resolveExistingRevisionsPolicy, withOoxmlSourceType } from '../core/word-xml.js';
+import { containsTrackedChanges, getForeignFormattingOnlyRevisions, getTrackedChangeAuthors, hasUnattributedTrackedChange, createWordElement, resolveExistingRevisionsPolicy, withOoxmlSourceType } from '../core/word-xml.js';
 import {
     snapshotAndAttachRPrChange,
     snapshotAndAttachPPrChange
@@ -2105,6 +2105,9 @@ export async function applyToParagraphByExactText(documentXml, targetText, modif
     }
     const hasRevisions = containsTrackedChanges(targetParagraph);
     const existingPolicy = options.existingRevisions || 'merge-same-author';
+    // The engine repeats this check on everything it is given (a whole table, a range), so the
+    // option itself stays unchanged here.
+    const foreignFormattingOnly = hasRevisions && getForeignFormattingOnlyRevisions(targetParagraph, author).length > 0;
     if (
         hasRevisions
         && existingPolicy !== 'accept-all-first'
@@ -2116,7 +2119,7 @@ export async function applyToParagraphByExactText(documentXml, targetText, modif
             const allSame = authors.length > 0
                 && !hasUnattributedTrackedChange(targetParagraph)
                 && authors.every(a => a.trim().toLowerCase() === opAuthor);
-            if (!allSame && existingPolicy === 'merge-same-author') {
+            if (!allSame && existingPolicy === 'merge-same-author' && !foreignFormattingOnly) {
                 return {
                     documentXml,
                     hasChanges: false,
@@ -2205,7 +2208,7 @@ export async function applyToParagraphByExactText(documentXml, targetText, modif
     if (
         modifiedText === ''
         && currentParagraphText === ''
-        && !(hasRevisions && existingPolicy === 'merge-same-author')
+        && !(hasRevisions && existingPolicy === 'merge-same-author' && !foreignFormattingOnly)
     ) {
         if (generateRedlines) {
             markParagraphDeleted(targetParagraph, { author });

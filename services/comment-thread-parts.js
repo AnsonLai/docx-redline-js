@@ -9,6 +9,7 @@
 
 import { createSerializer, parseOoxmlSafe } from '../adapters/xml-adapter.js';
 import { createCommentParaId, NS_W14, NS_W15 } from './comment-builders.js';
+import { getPartSpec } from './package-parts.js';
 
 const attrOf = (node, qualified, local) => node?.getAttribute?.(qualified) || node?.getAttribute?.(local) || '';
 
@@ -184,6 +185,45 @@ export function anchorReplyInDocument(xmlDoc, memberIds, newId) {
     insertAfter(referenceRun, end);
     insertAfter(end, run);
     return true;
+}
+
+/**
+ * Removes the comment parts from a package that has no comments left, together with their own
+ * relationship parts, content types and document relationships. The caller checks that no comment and
+ * no comment anchor remains. `people.xml` stays: it also describes the authors of tracked changes.
+ *
+ * @param {Map<string, Uint8Array|string>} entries package entries (mutated)
+ * @returns {string[]} names of the removed parts
+ */
+export function removeCommentParts(entries) {
+    const parts = ['comments', 'commentsExtended', 'commentsIds', 'commentsExtensible']
+        .map(id => getPartSpec(id).path)
+        .filter(path => entries.has(path));
+    if (parts.length === 0) return [];
+    const removedNames = new Set(parts.map(path => `/${path}`.toLowerCase()));
+    const dropElements = (path, elementName, partNameOf) => {
+        const entry = entries.get(path);
+        if (!entry) return;
+        const parsed = parseDoc(typeof entry === 'string' ? entry : new TextDecoder().decode(entry), path);
+        if (parsed.error) throw new Error(parsed.error.message);
+        const matches = Array.from(parsed.doc.getElementsByTagNameNS('*', elementName))
+            .filter(node => removedNames.has(partNameOf(node).toLowerCase()));
+        if (matches.length === 0) return;
+        for (const node of matches) node.parentNode.removeChild(node);
+        entries.set(path, new TextEncoder().encode(createSerializer().serializeToString(parsed.doc)));
+    };
+    dropElements('[Content_Types].xml', 'Override', node => node.getAttribute('PartName') || '');
+    dropElements('word/_rels/document.xml.rels', 'Relationship', node => {
+        const target = node.getAttribute('Target') || '';
+        return target.startsWith('/') ? target : `/word/${target.replace(/^\.\//, '')}`;
+    });
+    const removed = [];
+    for (const path of parts) {
+        for (const name of [path, path.replace(/^word\//, 'word/_rels/') + '.rels']) {
+            if (entries.delete(name)) removed.push(name);
+        }
+    }
+    return removed;
 }
 
 const NS_W16CID = 'http://schemas.microsoft.com/office/word/2016/wordml/cid';

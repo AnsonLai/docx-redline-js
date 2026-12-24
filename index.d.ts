@@ -62,6 +62,7 @@ export interface RedlineError {
     | 'DIFF_TOKEN_LIMIT'
     | 'UNSUPPORTED_REVISION_VIEW_MUTATION'
     | 'UNSUPPORTED_STRICT_OOXML'
+    | 'INVALID_DOCX_PACKAGE'
     | 'UNCHANGED_PARAGRAPH_MARKDOWN'
     | 'UNSUPPORTED_INSERTION_AFFINITY'
     | 'UNSUPPORTED_LIST_CONVERSION'
@@ -673,5 +674,9 @@ export class DocxDocument {
 
 export function computePackageRevisionToken(input: unknown): RevisionToken;
 
+/**
+ * Open a complete DOCX package. Throws an `Error & RedlineError` when it cannot be opened: `INVALID_DOCX_PACKAGE` (not
+ * a readable ZIP) or `UNSUPPORTED_STRICT_OOXML`. Throws a plain `TypeError` when `input` is not binary data.
+ */
 export function openDocx(input: Uint8Array | ArrayBuffer | string): DocxDocument;
 

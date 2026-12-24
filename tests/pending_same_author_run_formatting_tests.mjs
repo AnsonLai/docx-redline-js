@@ -117,15 +117,19 @@ const noticeTarget = { exactText: NOTICE, index: 1 };
     assert.deepEqual(resolvedRuns(result.documentXml, rejectTrackedChangesInOoxml), [[NOTICE, '']]);
 }
 
-// Another author is still refused by the existing-revisions policy.
+// Another author edits around the pending formatting, which stays with its owner.
 {
     const result = await applyOperationsToDocumentXml(noticeDoc, [{
         type: 'replace',
         target: noticeTarget,
         replacements: [{ find: 'collects', replace: 'gathers' }]
     }], 'B', {}, options);
-    assert.equal(result.results[0].error?.code, 'EXISTING_REVISIONS');
-    assert.equal(result.documentXml, noticeDoc);
+    assert.equal(result.results[0].error, undefined);
+    assert.equal(result.hasChanges, true);
+    assertUniqueRevisionIds(result.documentXml);
+    assert.match(result.documentXml, /<w:rPrChange\b[^>]*w:author="A"/);
+    assert.doesNotMatch(result.documentXml, /<w:rPrChange\b[^>]*w:author="B"/);
+    assert.deepEqual(resolvedRuns(result.documentXml, rejectTrackedChangesInOoxml).map(([text]) => text).join(''), NOTICE);
 }
 
 // --- Format operations on a run whose formatting is already pending --------------------------

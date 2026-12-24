@@ -7,7 +7,7 @@
  */
 
 import { getDefaultAuthor } from '../adapters/config.js';
-import { applyThreadResolutionToParts, commentParaId, reconcileCommentSiblingParts } from '../services/comment-thread-parts.js';
+import { applyThreadResolutionToParts, commentParaId, reconcileCommentSiblingParts, removeCommentParts } from '../services/comment-thread-parts.js';
 import { collectRevisionIds, countRevisionsInsideFields, discoverHeaderFooterParts, isHeaderFooterPath, renumberCollidingRevisionIds, resolvePartSelector } from '../services/headers-footers.js';
 import { inspectDocumentParts } from '../services/document-inspection.js';
 import { applyOperationsToDocumentXml, preflightOperations } from '../services/standalone-operation-runner.js';
@@ -21,7 +21,7 @@ import { createSerializer, parseOoxmlSafe } from '../adapters/xml-adapter.js';
 import { sha256 } from '../core/sha256.js';
 import { MemoryZip, unzipDocx, zipDocx, toUint8Array } from './zip-archive.js';
 import { computeRevisionTokenSync, validateRevisionToken, areRevisionTokensEqual } from '../services/revision-token.js';
-import { createRetryPlan, normalizeErrorWithRecovery } from '../services/error-recovery.js';
+import { createErrorWithRecovery, createRetryPlan, normalizeErrorWithRecovery } from '../services/error-recovery.js';
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8');
@@ -167,9 +167,6 @@ function packageFailure(sourceBytes, code, message) {
     };
 }
 
-/**
- * Universal DOCX document representation.
- */
 const STRICT_WORDPROCESSINGML_NS = 'http://purl.oclc.org/ooxml/wordprocessingml/main';
 
 /**
@@ -181,13 +178,16 @@ function assertTransitionalWordprocessingMl(entries) {
     if (!documentXml) return;
     const rootStart = documentXml.slice(0, 4096).match(/<(?:[A-Za-z_][\w.-]*:)?document\b[^>]*>/);
     if (rootStart && rootStart[0].includes(STRICT_WORDPROCESSINGML_NS)) {
-        throw Object.assign(
-            new Error('This document is saved as Strict Open XML (ISO/IEC 29500 Strict), which is not supported. Open it in Word and save it as a regular Word Document (.docx), then retry.'),
-            { code: 'UNSUPPORTED_STRICT_OOXML' }
+        throw createErrorWithRecovery(
+            'UNSUPPORTED_STRICT_OOXML',
+            'This document is saved as Strict Open XML (ISO/IEC 29500 Strict), which is not supported. Open it in Word and save it as a regular Word Document (.docx), then retry.'
         );
     }
 }
 
+/**
+ * Universal DOCX document representation.
+ */
 export class DocxDocument {
     constructor(input) {
         this.originalBytes = toUint8Array(input);
@@ -998,8 +998,12 @@ export class DocxDocument {
 
         working.set('word/document.xml', textEncoder.encode(serializer.serializeToString(documentParsed.doc)));
 
+        const commentsLeft = remainingParsed.doc.getElementsByTagNameNS('*', 'comment').length > 0
+            || ['commentRangeStart', 'commentRangeEnd', 'commentReference'].some(name => documentParsed.doc.getElementsByTagNameNS('*', name).length > 0);
+        let removedParts = [];
         try {
-            reconcileCommentSiblings(working);
+            if (commentsLeft) reconcileCommentSiblings(working);
+            else removedParts = removeCommentParts(working);
             const finalZip = new MemoryZip(working);
             await repairKnownContentTypes(finalZip);
             if (options.validate !== false) await validateDocxPackage(finalZip);
@@ -1009,7 +1013,8 @@ export class DocxDocument {
 
         const artifactsChanged = [...working]
             .filter(([name, data]) => !this.entries.has(name) || !areByteArraysEqual(data, this.entries.get(name)))
-            .map(([name]) => name);
+            .map(([name]) => name)
+            .concat(removedParts);
         this.entries = working;
         const outputBytes = this.toUint8Array();
         this.originalBytes = outputBytes;
@@ -1035,6 +1040,9 @@ export class DocxDocument {
  *
  * @param {Uint8Array|ArrayBuffer|ArrayBufferView|string} input - Binary DOCX archive
  * @returns {DocxDocument}
+ * @throws {Error} `code: 'INVALID_DOCX_PACKAGE'` (not a readable ZIP) or `'UNSUPPORTED_STRICT_OOXML'`, with the same
+ *   `stage`, `category` and `recovery` properties as errors in operation results
+ * @throws {TypeError} when `input` is not binary data
  */
 export function openDocx(input) {
     return new DocxDocument(input);

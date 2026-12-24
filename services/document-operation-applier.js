@@ -36,6 +36,7 @@ import {
 import { validateRedlineOoxml } from '../core/redline-validation.js';
 import { subtractValidationIssueMultiset, validationErrors } from '../core/validation-delta.js';
 import { normalizeErrorWithRecovery } from './error-recovery.js';
+import { describeFieldChanges } from './headers-footers.js';
 import { extractCanonicalParagraphText } from '../core/paragraph-text.js';
 import { buildLocalizedReplacementChange } from './localized-replacement-compiler.js';
 import {
@@ -60,6 +61,7 @@ export function normalizeOperationError(error, context = {}) {
  * Validates and dispatches one structured operation against full document XML.
  * Result metadata is assembled here so every mutation path exposes the same
  * */
+const FIELD_CHECKED_OPERATION_KINDS = new Set(['redline', 'rejected-insert']);
 const RECEIPT_REVISION_NAMES = new Set(['ins', 'del', 'rPrChange', 'pPrChange', 'moveFrom', 'moveTo']);
 
 function collectRevisionIds(root, into) {
@@ -693,6 +695,15 @@ export async function applyOperationToDocumentXml(documentXml, op, author, runti
                     }
                     result.warnings = [...(Array.isArray(result.warnings) ? result.warnings : []), logLine];
                     result.revisionFidelityViolations = locality.violations;
+                }
+            }
+            if (FIELD_CHECKED_OPERATION_KINDS.has(operation.operationKind)) {
+                // Warn only: deleting a clause that holds a cross-reference is an ordinary edit.
+                const changedFields = describeFieldChanges(savepoint.document, session.document, { allowRemoval: explicitlyDeletesContent });
+                if (changedFields.length > 0) {
+                    const fieldWarning = `FIELD_CHANGED (operation ${operationIndex}${operation.operationId ? ` "${operation.operationId}"` : ''}): the edit changed or removed part of a Word field (${changedFields.join(', ')}). Word recomputes fields, so the accepted text may differ from the requested text. Edit the text around the field, or open the result in Word and check it.`;
+                    if (typeof options?.onWarn === 'function') options.onWarn(fieldWarning);
+                    result.warnings = [...(Array.isArray(result.warnings) ? result.warnings : []), fieldWarning];
                 }
             }
             // Both verified branches leave the after-state's projections as the next operation's baseline.

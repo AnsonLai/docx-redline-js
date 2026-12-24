@@ -142,6 +142,26 @@ if (result.written) {
 }
 ```
 
+`openDocx` **throws** when the package cannot be opened; there is no result object yet. The thrown `Error` carries the
+same `code`, `stage: 'open'`, `category` and `recovery` properties as errors in operation results, so a host can
+forward them without normalizing:
+
+```js
+let doc;
+try {
+  doc = openDocx(bytes);
+} catch (error) {
+  if (!error.recovery) throw error; // e.g. TypeError: the argument was not binary data
+  return { status: 'error', error: { code: error.code, message: error.message, recovery: error.recovery } };
+}
+```
+
+- `INVALID_DOCX_PACKAGE`: the bytes are not a ZIP archive this package can read (not a ZIP, empty, truncated, damaged,
+  encrypted or ZIP64). The message names the cause.
+- `UNSUPPORTED_STRICT_OOXML`: the document is saved as Strict Open XML.
+
+A readable ZIP without `word/document.xml` still opens; `inspect()` then returns `status: 'error'` with `MISSING_PART`.
+
 ## Key APIs by Use Case
 
 ### Apply a text edit with tracked changes
@@ -158,7 +178,9 @@ contains tracked changes from the same author, prior revisions by that author ar
 reverted to the pre-revision baseline and re-diffed to the new text, cleanly
 merging the edits without accumulating intermediate revisions or nesting markup.
 If the paragraph contains revisions from a different reviewer, the edit fails
-with `EXISTING_REVISIONS` to safeguard third-party marks. Pass
+with `EXISTING_REVISIONS` to safeguard third-party marks. The exception is run
+and paragraph formatting: when that is all other reviewers have pending there,
+the text edit applies around it and their change stays pending. Pass
 `existingRevisions: 'slice-cross-author'` (or `--existing-revisions slice-cross-author`)
 to preserve the other reviewer's attribution while applying Word-native
 insertions and deletions inside their pending insertion. Pass
@@ -743,7 +765,7 @@ operation to edit one instead of the body; everything else in the operation is u
 - Several distinct parts matching a selector fail with `PART_AMBIGUOUS` (add `section` or use the path); none fail with
   `PART_NOT_FOUND`. A bad selector rejects the whole request before anything is written.
 - Fields are atomic. An edit that would change a `PAGE`/`NUMPAGES`/`DATE` field's text fails with `FIELD_EDIT_REFUSED`; edit the
-  text around the field instead.
+  text around the field instead. In the body such an edit applies with a `FIELD_CHANGED` warning.
 - `comment`, `comment_reply` and `comment_resolve` with `part` fail with `COMMENT_IN_HEADER_FOOTER` (Word has no comments in headers or footers).
 - Body and part operations can share a batch; results keep the original operation indexes and carry `part`. Atomic batches roll
   back across body and parts. Revision ids stay unique across the whole package.
@@ -768,6 +790,7 @@ Unknown ids fail with `COMMENT_NOT_FOUND`, in `preflight` as well as `apply`. Op
 operation it is refused with `part`.
 
 Resolving and deleting other reviewers' comments are review decisions: do them only when the user asked.
+Deleting the last comment also removes the comment parts from the package; `artifactsChanged` lists them.
 
 #### Legacy skill wrapper migration
 
@@ -828,7 +851,7 @@ When the CLI or runner returns an error code, follow these specific recovery act
 | `REVISION_ORDER_CONFLICT` | A text rewrite and formatting/highlight operation overlap the same source. | Consolidate or split the work at an intentional created-content dependency; do not try a different arbitrary order. |
 | `LIST_FORMAT_COMPOSITION_CONFLICT` | A `redline` and a `list-format` on the same paragraph do not compose (`reason`: `marker-changed` with `sourceMarker`/`modifiedMarker`, `redline-unchanged`, `redline-shape` for a multi-paragraph, ranged, anchored, `list-change` or structured redline), or a `list-format` with `scope: 'list'` rebinds an item another operation also writes (`list-rebind`, `rebindingOperationIndexes`). Detected at batch compilation; nothing was written. | `recovery.action: split_text_and_list_changes` (`recovery.hint`). Keep the typed marker byte-identical in the redline (the list-format strips it) and express a new label through `list-format`; drop a no-op redline; send other writes to rebound items in a separate apply or use `scope: 'range'`. |
 | `CAPTURE_FANOUT_CONFLICT` | Multiple mutating consumers share one capture without distinct selectors. | Give consumers distinct selectors, chain them explicitly, or split the batch. |
-| `EXISTING_REVISIONS` | Target paragraph contains tracked changes from another author. | Fails closed to protect third-party review marks. If editing inside that reviewer's pending insertion is intended, pass `--existing-revisions slice-cross-author` (or `existingRevisions: 'slice-cross-author'`; `'auto'` does this per target). Do not pass `accept-all-first` without explicit user authorization. |
+| `EXISTING_REVISIONS` | Target paragraph contains tracked changes from another author (other than run or paragraph formatting alone), or the edit cannot be made without losing that author's formatting change. | Fails closed to protect third-party review marks. If editing inside that reviewer's pending insertion is intended, pass `--existing-revisions slice-cross-author` (or `existingRevisions: 'slice-cross-author'`; `'auto'` does this per target). Do not pass `accept-all-first` without explicit user authorization. |
 | `PATCH_ROUNDTRIP_MISMATCH` | A cross-author surgical edit did not reconstruct the requested modified text exactly, or a localized `replacements` operation would not leave the compiled accepted text in the target (checked before commit on every path). | Treat the operation as unapplied. Re-extract the exact paragraph text and split the edit into a narrower operation that does not cross the reported structural boundary. |
 | `FOREIGN_PARAGRAPH_MARK_DELETION` | A normal edit attempted to write into a paragraph wholly deleted by another reviewer. | Use an explicit `restore` operation if the user intends to counterpropose that paragraph; otherwise leave the deletion unresolved. |
 | `RESTORATION_STATE_REQUIRED` / `RESTORATION_COUNT_MISMATCH` | A `restore` target is not a wholly foreign-deleted paragraph, or its replacement count does not match the paragraph range. | Re-inspect the document and target the deleted paragraph by stable descriptor; provide exactly one replacement string per source paragraph. |
@@ -848,12 +871,16 @@ When the CLI or runner returns an error code, follow these specific recovery act
 | `UNSAFE_DELETED_TABLE_ROW` / `UNSUPPORTED_MOVE_REVISION` / `SECTION_BREAK_PARAGRAPH` / `UNSAFE_PARAGRAPH_PLACEMENT` | Paragraph restoration cannot preserve the source structural boundary safely. | Do not retry as an ordinary redline. Resolve the row/move/section/placement condition manually or narrow the restoration to a safe paragraph. |
 | `PART_NOT_FOUND` / `PART_AMBIGUOUS` | The `part` selector matched no header/footer, or several. | Re-run `inspect` and use `headersFooters[].path`, or add `section`. |
 | `FIELD_EDIT_REFUSED` | The edit would change a field (PAGE, NUMPAGES, DATE) in a header or footer. | Edit the text around the field. |
+| `FIELD_CHANGED` (warning) | A body edit changed, duplicated or removed part of a field (REF, PAGE, DATE and so on). The edit applied. | Word recomputes fields, so tell the user which field was touched, or undo and edit the text around it. Expected when a deleted clause contains a cross-reference. |
 | `COMMENT_IN_HEADER_FOOTER` | A comment operation carried `part`. | Comment on body text instead. |
 | `COMMENT_NOT_FOUND` | `comment_resolve` or `delete-comments --comment-id` named an id that is not in the document. | Re-run `inspect` and use `comments[].id`. |
 | `PARENT_COMMENT_NOT_FOUND` / `PARENT_ANCHOR_NOT_FOUND` | A reply's parent id is unknown, or the parent has no anchor in the body. | Re-run `inspect`; reply to a comment that is anchored in the body. |
 | `COMMENTED_CONTENT_MERGE` / `COMMENTED_CONTENT_DELETE` | Operation would overwrite, revert, or delete content with comments. | Fails closed to prevent orphaned comment threads. Report the comment author and text to the user; resolve the comment before re-editing. |
 | `INVALID_OPERATION` | Operation object violates schema or has incompatible fields. | Validate the JSON structure against [`document-operations.schema.json`](schemas/document-operations.schema.json) before targeting is attempted. |
 | `UNCHANGED_PARAGRAPH_MARKDOWN` | Inline Markdown would reinterpret a line copied from a multi-paragraph source. | Follow `narrow_range`. Target only the changed paragraphs. For intentional formatting, target the specific text with a formatting operation. |
+| `AMBIGUOUS_PATCH_SOURCE` | A `replacements[].find` string occurs more than once in the target paragraph. Matching is literal and case-sensitive, and also matches inside longer words. | Read `candidates[]` (`occurrence`, `start`, `end`, `excerpt`). Retry with the wanted candidate's `occurrence` on that replacement, or a longer `find` that matches once. To change every match, send one replacement per occurrence. In a batch, the code is in `results[].error`; the top-level error is `BATCH_OPERATION_FAILED`. |
+| `PATCH_SOURCE_NOT_FOUND` | A `replacements[].find` string, or the requested `occurrence` of it, is not in the target paragraph (`matchCount` gives the number found). | Copy `find` verbatim from the inspected `exactText`, or lower `occurrence`. |
+| `INVALID_DOCX_PACKAGE` | `openDocx` or the CLI was given bytes that are not a readable ZIP archive (not a ZIP, empty, truncated, damaged, encrypted or ZIP64). | Do not retry with the same bytes. Check that the whole file was read; otherwise ask the user to open it in Word and save a new copy. |
 | `UNSUPPORTED_STRICT_OOXML` | `openDocx` or the CLI opened a document saved as Strict Open XML (ISO/IEC 29500 Strict), which is not supported. | Do not retry. Ask the user to open it in Word and save it as a regular Word Document (.docx). |
 | `STRUCTURED_CONTENT_INVALID` | Malformed Markdown table or structure in replacement text. | Ensure tables include a separator row (`\| --- \| --- \|`) and consistent column counts; do not downgrade to raw text. |
 
@@ -949,7 +976,7 @@ reconstruct the architecture by repeatedly listing the repository.
 | `structuredContent` | `boolean` | `true` | Auto-detects Markdown tables, headings (`#`), and lists in replacement text and renders them as native Word elements (`w:tbl`, `w:pStyle`, `w:numPr`). Pass `false` to treat replacement text strictly as plain text, including paragraphs a redline adds and table-cell text: no headings, and inline Markdown markers (`**`, `__`, `_`, `~~`, `++`) are kept literally. With `true`, underscores follow CommonMark flanking rules, so signature lines (`_____`) and `snake_case` stay literal. |
 | `pairReplacements` | `boolean` | `true` | Links adjacent `<w:del>` and `<w:ins>` revisions with matching timestamps so Word groups them as a single replacement in the Reviewing Pane. |
 | `strictTargets` | `boolean` | `true` (CLI/facade) | Requires exact target descriptors (`exactText`, `paragraphId`, `index`, `occurrence`, `fingerprint`) and forbids ambiguous matching. Defaults to `false` in low-level runner for backwards compatibility. |
-| `existingRevisions` | `string` | `'merge-same-author'` | How to handle paragraphs with existing tracked changes. `'merge-same-author'` merges the same author's work and protects other authors with `EXISTING_REVISIONS`. `'slice-cross-author'` retains same-author merging while allowing Word-native edits inside another author's pending insertion. Pass `'accept-all-first'` to normalize prior revisions or `'reject-input'` to refuse editing revised paragraphs. `'auto'` chooses per target: `'merge-same-author'` when the target has no tracked changes or only the operation author's, otherwise `'slice-cross-author'` (preflight reports the resolved policy). |
+| `existingRevisions` | `string` | `'merge-same-author'` | How to handle paragraphs with existing tracked changes. `'merge-same-author'` merges the same author's work and protects other authors with `EXISTING_REVISIONS`. Another reviewer's pending run or paragraph formatting alone does not block a text edit; it is kept as is. `'slice-cross-author'` retains same-author merging while allowing Word-native edits inside another author's pending insertion. Pass `'accept-all-first'` to normalize prior revisions or `'reject-input'` to refuse editing revised paragraphs. `'auto'` chooses per target: `'merge-same-author'` when the target has no tracked changes or only the operation author's, otherwise `'slice-cross-author'` (preflight reports the resolved policy). |
 | `removeFormatting` | `boolean` | `false` | When `true` and the text is unchanged with no Markdown hints, strips existing bold/italic/underline/strikethrough formatting. |
 | `sanitizeInput` | `boolean` | `false` | Opt-in removal of standalone leading assistant-preface lines. Literal dollar signs and `\n` sequences are always preserved. |
 
@@ -1045,7 +1072,7 @@ directly into `word/document.xml`.
 5. `useNativeApi: true` means standalone mode cannot fully handle that operation path.
 6. `deleteCommentsByAuthorInOoxml` removes definitions and linked anchors only when they are present in the same OOXML payload. In a real `.docx`, `word/comments.xml` and `word/document.xml` are separate parts and must both be updated by the package integration layer.
 7. If output begins with `<pkg:package`, treat it as package-level OOXML and normalize it before writing anything back to `word/document.xml`.
-8. Existing revisions from the same author are merged by default against the pre-revision baseline (`merge-same-author`), while third-party revisions fail closed with `EXISTING_REVISIONS`. Pass `existingRevisions: 'slice-cross-author'` to preserve third-party attribution while editing inside pending insertions, `'accept-all-first'` to normalize all prior revisions first, or `'reject-input'` to refuse any revised paragraph.
+8. Existing revisions from the same author are merged by default against the pre-revision baseline (`merge-same-author`), while third-party revisions fail closed with `EXISTING_REVISIONS`, except run or paragraph formatting alone, which is kept while the text edit applies. Pass `existingRevisions: 'slice-cross-author'` to preserve third-party attribution while editing inside pending insertions, `'accept-all-first'` to normalize all prior revisions first, or `'reject-input'` to refuse any revised paragraph.
 9. Caller content is not sanitized by default. Pass `sanitizeInput: true` only for raw assistant output; literal dollar delimiters and `\\n` sequences are never rewritten.
 10. Hyperlinks, bookmarks, comment markers, tabs/breaks, and footnote/endnote references are structural OOXML and survive adjacent redline edits. Plain `modified` text never needs to mention a footnote or endnote reference: it stays at its place (after a replaced phrase), and an edit that would lose one in Accept All is refused with `ACCEPT_NON_TEXT_CONTENT`. An empty `modified` (deleting the paragraph) or a `delete` operation may remove references.
 11. Internally, create Word elements through `createWordElement` and tracked-change metadata through `createRevisionMetadata`.

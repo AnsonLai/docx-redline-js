@@ -54,6 +54,9 @@ const TRACKED_CHANGE_NAMES = [
     'cellDel'
 ];
 
+const TEXT_FORMATTING_CHANGE_NAMES = ['rPrChange', 'pPrChange'];
+const TABLE_FORMATTING_CHANGE_NAMES = ['tblPrChange', 'trPrChange', 'tcPrChange'];
+
 /**
  * Returns true if a document or fragment contains Word tracked-change markup.
  *
@@ -71,10 +74,13 @@ export function containsTrackedChanges(xmlDoc) {
  * baseline.
  *
  * @param {Document|Element} xmlDoc - Parsed OOXML document or element
+ * @param {{ includeTableProperties?: boolean }} [options] - Also count table, row and cell property
+ *   changes (`w:tblPrChange`, `w:trPrChange`, `w:tcPrChange`) as formatting
  * @returns {boolean}
  */
-export function containsOnlyFormattingRevisions(xmlDoc) {
-    const isFormatting = localName => localName === 'rPrChange' || localName === 'pPrChange';
+export function containsOnlyFormattingRevisions(xmlDoc, options = {}) {
+    const isFormatting = localName => TEXT_FORMATTING_CHANGE_NAMES.includes(localName)
+        || (options.includeTableProperties === true && TABLE_FORMATTING_CHANGE_NAMES.includes(localName));
     return TRACKED_CHANGE_NAMES.some(localName => isFormatting(localName) && wordElementsByLocalName(xmlDoc, localName).length > 0)
         && TRACKED_CHANGE_NAMES.every(localName => isFormatting(localName) || wordElementsByLocalName(xmlDoc, localName).length === 0);
 }
@@ -151,6 +157,36 @@ export function hasUnattributedTrackedChange(node) {
         }
     }
     return false;
+}
+
+/**
+ * The run and paragraph formatting changes of other reviewers, when those are the only changes other
+ * reviewers have in the node; otherwise an empty array. Unattributed changes count as another
+ * reviewer's. The current author's own changes, of any kind, do not matter.
+ *
+ * Such changes leave the text alone, so a text edit can be layered around them without accepting,
+ * rejecting or splitting anyone's text history. Table, row and cell property changes are not included.
+ *
+ * @param {Document|Element|null|undefined} node
+ * @param {string} author
+ * @returns {Element[]}
+ */
+export function getForeignFormattingOnlyRevisions(node, author) {
+    if (!node) return [];
+    const own = String(author || '').trim().toLowerCase();
+    const found = [];
+    for (const localName of TRACKED_CHANGE_NAMES) {
+        for (const change of wordElementsByLocalName(node, localName)) {
+            const changeAuthor = change.getAttribute?.('w:author')
+                || change.getAttribute?.('author')
+                || (typeof change.getAttributeNS === 'function' ? change.getAttributeNS(NS_W, 'author') : null);
+            const name = String(changeAuthor || '').trim().toLowerCase();
+            if (name && name === own) continue;
+            if (!TEXT_FORMATTING_CHANGE_NAMES.includes(localName)) return [];
+            found.push(change);
+        }
+    }
+    return found;
 }
 
 /**

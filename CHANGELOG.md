@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+- `openDocx`, the package revision token and the CLI report input that is not a readable ZIP archive (not a ZIP, empty,
+  truncated, damaged, encrypted or ZIP64) as `INVALID_DOCX_PACKAGE`. The error had no `code`, and the CLI reported
+  `CLI_FAILED`. Existing messages are unchanged; a decompression failure now names the package entry.
+- Errors thrown by `openDocx` (`INVALID_DOCX_PACKAGE`, `UNSUPPORTED_STRICT_OOXML`) carry `stage`, `category` and
+  `recovery`, like errors in operation results.
+- `AMBIGUOUS_PATCH_SOURCE` candidates include the `occurrence` number that selects them, and the message says how to
+  retry. When the edit is refused has not changed.
+- **Behavior change:** under the default `merge-same-author` policy, another reviewer's pending run or paragraph
+  formatting (`w:rPrChange`, `w:pPrChange`) no longer blocks a text edit. The edit applies around the formatting change,
+  which stays pending under its owner's name. Any other change by another reviewer is still refused with
+  `EXISTING_REVISIONS`, and so is an edit that would lose the formatting change. Use `reject-input` to refuse every
+  paragraph with pending changes.
+- A body edit that changes, duplicates or removes part of a Word field (a cross-reference, a date, a page number) now
+  carries a `FIELD_CHANGED` warning. The edit still applies. Headers and footers still refuse with `FIELD_EDIT_REFUSED`.
+- A Markdown-table redline keeps the same author's pending table, row and cell property changes. They were reverted, so
+  Accept All lost the pending alignment or shading.
+- Deleting the last comment removes the empty comment parts, their content types and their relationships.
+  `artifactsChanged` lists the removed parts.
+- Replacing a paragraph with a table no longer fails with `GENERATED_OOXML_INVALID` when a run in it begins or ends with
+  a space.
+
 ## 0.11.4
 
 See [docs/releases/0.11.4.md](docs/releases/0.11.4.md).
